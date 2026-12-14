@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'create' %}New Account{% else %}Edit Account{% endif %}{% endblock %}
+{% block page_title %}{% if mode == 'create' %}Create Account{% else %}Edit Account: {{ account.name }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('accounts.list_accounts') }}" class="btn btn-secondary">Back to Accounts</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="name">Account Name *</label>
+          <input type="text" id="name" name="name" required value="{{ form_data.name }}" placeholder="e.g., HDFC Savings">
+        </div>
+
+        <div class="form-group">
+          <label for="account_type">Account Type *</label>
+          <select id="account_type" name="account_type" required>
+            {% for t in account_types %}
+              <option value="{{ t }}" {% if form_data.account_type == t %}selected{% endif %}>{{ account_type_labels[t] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="institution">Institution / Bank</label>
+          <input type="text" id="institution" name="institution" value="{{ form_data.institution }}" placeholder="e.g., HDFC Bank">
+        </div>
+
+        <div class="form-group">
+          <label for="account_number_last4">Account Last 4 Digits</label>
+          <input type="text" id="account_number_last4" name="account_number_last4" maxlength="4" pattern="[0-9]{4}" value="{{ form_data.account_number_last4 }}" placeholder="Optional 4 digits">
+        </div>
+
+        <div class="form-group">
+          <label for="opening_balance">Opening Balance (₹ INR) *</label>
+          <input type="text" id="opening_balance" name="opening_balance" required value="{{ form_data.opening_balance }}" placeholder="0.00">
+          <div class="form-hint">For Liability accounts, enter the positive opening debt owed (e.g., 25000.00).</div>
+        </div>
+
+        <div class="form-group">
+          <label for="opening_balance_date">Opening Balance Date *</label>
+          <input type="date" id="opening_balance_date" name="opening_balance_date" required value="{{ form_data.opening_balance_date }}">
+        </div>
+
+        <div class="form-group full-width">
+          <label for="notes">Notes</label>
+          <textarea id="notes" name="notes" rows="2">{{ form_data.notes }}</textarea>
+        </div>
+
+        <div class="form-group full-width">
+          <label class="checkbox-row">
+            <input type="checkbox" name="is_active" value="1" {% if form_data.is_active %}checked{% endif %}>
+            <span>Account is active (included in dashboard net worth)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1.25rem;">
+        <button type="submit" class="btn btn-primary">{% if mode == 'create' %}Create Account{% else %}Save Changes{% endif %}</button>
+        <a href="{{ url_for('accounts.list_accounts') }}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

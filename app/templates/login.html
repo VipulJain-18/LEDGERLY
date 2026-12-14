@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In — Ledgerly</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
+</head>
+<body>
+  <div class="auth-wrapper">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <h1>Ledgerly</h1>
+        <p class="text-muted small">Private Personal Finance &amp; Decision-Support (INR)</p>
+      </div>
+
+      {% if default_creds_active %}
+        <div class="alert alert-warning small">
+          Convenience access gate active. Change <code>ADMIN_USER_ID</code> and <code>ADMIN_PASSWORD</code> via environment variables before deploying publicly.
+        </div>
+      {% endif %}
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      {% if error %}
+        <div class="alert alert-danger">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('login.login_view') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+
+        <div class="form-group" style="margin-bottom: 1rem;">
+          <label for="user_id">User ID</label>
+          <input type="text" id="user_id" name="user_id" required autofocus autocomplete="username">
+        </div>
+
+        <div class="form-group" style="margin-bottom: 1.25rem;">
+          <label for="password">Password</label>
+          <input type="password" id="password" name="password" required autocomplete="current-password">
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Sign In</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>

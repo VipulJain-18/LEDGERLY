@@ -1,0 +1,27 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables & local secrets
+.env
+.env.local
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# SQLite database & runtime files (keep directory, ignore db files)
+instance/*.db
+instance/*.db-wal
+instance/*.db-shm
+instance/*.sqlite*
+instance/mplconfig/
+instance/import_previews/
+app/static/charts/*.png
+
+# IDE
+.vscode/
+.idea/

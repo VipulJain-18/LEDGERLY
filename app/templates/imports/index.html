@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Import & Export{% endblock %}
+{% block page_title %}Import &amp; Export Ledger{% endblock %}
+{% block page_subtitle %}Upload CSV or Excel (.xlsx) statements with SHA-256 duplicate review, or export CSV{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('imports.download_sample_csv') }}" class="btn btn-secondary">Download Sample CSV</a>
+  <a href="{{ url_for('exports.export_excel') }}" class="btn btn-teal">Export Excel Report (.xlsx)</a>
+  <a href="{{ url_for('exports.export_transactions') }}" class="btn btn-secondary">Export CSV</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Step 1: Upload CSV or Excel File</h2>
+    </div>
+
+    <form method="post" action="{{ url_for('imports.preview_import') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      {% if not accounts %}
+        <div class="alert alert-info">
+          No accounts exist yet. Enter a <strong>New Account Name</strong> below to automatically create your bank account on import (or <a href="{{ url_for('accounts.new_account') }}">create an account manually</a>).
+        </div>
+      {% endif %}
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="import_file">Statement File (.csv or .xlsx) *</label>
+          <input type="file" id="import_file" name="import_file" accept=".csv,.xlsx" required>
+          <div class="form-hint">Supports Ledgerly CSV/XLSX templates as well as bank statements with <code>Transaction Date</code>, <code>Description/Narration</code>, <code>Debit (₹)</code>, <code>Credit (₹)</code>, and <code>Cheque/ Reference No.</code> (even with metadata rows at the top).</div>
+        </div>
+
+        <div class="form-group">
+          <label for="default_account_id">Account for Statement (Existing Account)</label>
+          <select id="default_account_id" name="default_account_id">
+            <option value="">Select Existing Account (or create below)...</option>
+            {% for acct in accounts %}
+              <option value="{{ acct.id }}" {% if accounts | length == 1 %}selected{% endif %}>{{ acct.name }} ({{ acct.type_label }})</option>
+            {% endfor %}
+          </select>
+          <div class="form-hint">Choose an existing account when the statement file has no Account column.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="new_account_name">Or Create New Account for This Statement</label>
+          <input type="text" id="new_account_name" name="new_account_name" placeholder="e.g., AU Small Finance Savings">
+          <div class="form-hint">If no existing account is selected above, this account will be created automatically when you confirm import.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="new_account_type">New Account Type</label>
+          <select id="new_account_type" name="new_account_type">
+            <option value="SAVINGS" selected>Savings Bank</option>
+            <option value="CURRENT">Current Bank</option>
+            <option value="WALLET">Digital Wallet</option>
+            <option value="CASH">Cash</option>
+            <option value="LIABILITY">Liability / Credit Card</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="account_holder_hint">Account Holder Name (for Self-Transfer detection)</label>
+          <input type="text" id="account_holder_hint" name="account_holder_hint" placeholder="e.g., Vipul Jain">
+          <div class="form-hint">Optional: transfers matching your name in narration are auto-classified as Self Transfers &amp; Cash.</div>
+        </div>
+
+        <div class="form-group">
+          <label>&nbsp;</label>
+          <label class="checkbox-row">
+            <input type="checkbox" name="auto_classify" value="1" checked>
+            <span>Auto-classify narrations (Peers, Family, Food, Rent, Bills, Investments)</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" name="auto_create_categories" value="1" checked>
+            <span>Automatically create missing Income / Expense categories</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1rem;">
+        <button type="submit" class="btn btn-primary">Preview &amp; Check Duplicates</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Import Audit History</h2>
+    </div>
+    {% if batches %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Batch #</th>
+              <th>File</th>
+              <th>Format</th>
+              <th class="text-right">Rows Seen</th>
+              <th class="text-right">Imported</th>
+              <th class="text-right">Skipped</th>
+              <th class="text-right">Flagged Dupes</th>
+              <th>Status</th>
+              <th>Created At</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for b in batches %}
+              <tr>
+                <td>#{{ b.id }}</td>
+                <td>{{ b.source_filename }}</td>
+                <td><span class="badge badge-muted">{{ b.source_format }}</span></td>
+                <td class="text-right tabular-nums">{{ b.rows_seen }}</td>
+                <td class="text-right tabular-nums text-positive">{{ b.rows_imported }}</td>
+                <td class="text-right tabular-nums">{{ b.rows_skipped }}</td>
+                <td class="text-right tabular-nums">{{ b.rows_flagged_duplicate }}</td>
+                <td><span class="badge badge-income">{{ b.status }}</span></td>
+                <td class="small text-muted">{{ b.created_at }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">No imports executed yet.</div>
+    {% endif %}
+  </div>
+{% endblock %}

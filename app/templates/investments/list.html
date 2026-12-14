@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Investments{% endblock %}
+{% block page_title %}Investments &amp; Holdings{% endblock %}
+{% block page_subtitle %}Mutual funds, equities, fixed deposits, bonds, and gold valuations{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('investments.new_asset') }}" class="btn btn-primary">+ New Holding</a>
+  <a href="{{ url_for('investments.import_page') }}" class="btn btn-secondary">Import Groww / Excel</a>
+  <a href="{{ url_for('investments.export_excel') }}" class="btn btn-teal">Export Excel (.xlsx)</a>
+{% endblock %}
+
+{% block content %}
+  <section class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+    <div class="kpi-card kpi-teal">
+      <div class="kpi-label">Active Portfolio Value</div>
+      <div class="kpi-value">{{ total_current_paise | inr }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Estimated Cost Basis</div>
+      <div class="kpi-value">{{ total_cost_paise | inr }}</div>
+    </div>
+    <div class="kpi-card kpi-emerald">
+      <div class="kpi-label">Unrealized Gain / Loss</div>
+      <div class="kpi-value {% if total_gain_paise >= 0 %}text-positive{% else %}text-negative{% endif %}">
+        {{ total_gain_paise | inr(show_plus=True) }}
+      </div>
+    </div>
+  </section>
+
+  {% if allocation %}
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Allocation by Asset Class</h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Asset Class</th>
+              <th class="text-right">Current Value</th>
+              <th class="text-right">Allocation %</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in allocation %}
+              <tr>
+                <td><strong>{{ item.label }}</strong></td>
+                <td class="text-right tabular-nums">{{ item.total_paise | inr }}</td>
+                <td class="text-right tabular-nums">{{ item.share_percent }}%</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Tracked Holdings</h2>
+    </div>
+    {% if asset_rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Asset Name</th>
+              <th>Class</th>
+              <th class="text-right">Units</th>
+              <th class="text-right">Avg Cost / Unit</th>
+              <th class="text-right">Current Value</th>
+              <th>Valuation Date</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in asset_rows %}
+              {% set asset = row.asset %}
+              <tr>
+                <td>
+                  <strong>{{ asset.name }}</strong>
+                  {% if asset.symbol_or_identifier %}
+                    <div class="small text-muted">{{ asset.symbol_or_identifier }}</div>
+                  {% endif %}
+                  {% if not asset.is_active %}
+                    <span class="badge badge-muted">Inactive</span>
+                  {% endif %}
+                </td>
+                <td><span class="badge badge-investment">{{ asset.asset_class_label }}</span></td>
+                <td class="text-right tabular-nums">{{ asset.units }}</td>
+                <td class="text-right tabular-nums">{{ asset.average_cost_paise | inr }}</td>
+                <td class="text-right tabular-nums"><strong>{{ asset.current_value_paise | inr }}</strong></td>
+                <td class="tabular-nums">{{ asset.valuation_date or "—" }}</td>
+                <td>
+                  <div class="btn-group">
+                    <a href="{{ url_for('investments.record_valuation', asset_id=asset.id) }}" class="btn btn-teal btn-sm">Update Valuation</a>
+                    <a href="{{ url_for('investments.edit_asset', asset_id=asset.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <p>No investment holdings added yet.</p>
+        <a href="{{ url_for('investments.new_asset') }}" class="btn btn-primary">Add First Holding</a>
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

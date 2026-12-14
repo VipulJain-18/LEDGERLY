@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Confirm Delete Transaction{% endblock %}
+{% block page_title %}Confirm Transaction Deletion{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="alert alert-danger">
+      Are you sure you want to permanently delete this transaction? Account balances will recalculate automatically. This action cannot be undone.
+    </div>
+
+    <table>
+      <tbody>
+        <tr><th>Date</th><td>{{ txn.transaction_date }}</td></tr>
+        <tr><th>Type</th><td>{{ txn.transaction_type }}</td></tr>
+        <tr><th>Amount</th><td class="tabular-nums"><strong>{{ txn.amount_paise | inr }}</strong></td></tr>
+        <tr>
+          <th>Account</th>
+          <td>
+            {{ txn.account.name if txn.account else "—" }}
+            {% if txn.destination_account %} → {{ txn.destination_account.name }}{% endif %}
+          </td>
+        </tr>
+        <tr><th>Category</th><td>{{ txn.category.full_name if txn.category else "—" }}</td></tr>
+        <tr><th>Description</th><td>{{ txn.description or "—" }}</td></tr>
+      </tbody>
+    </table>
+
+    <form method="post" action="{{ url_for('transactions.delete_transaction_view', txn_id=txn.id) }}" style="margin-top: 1.25rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="btn-group">
+        <button type="submit" class="btn btn-danger">Confirm Permanent Delete</button>
+        <a href="{{ url_for('transactions.list_view') }}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

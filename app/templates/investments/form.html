@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'create' %}New Investment Asset{% else %}Edit Investment Asset{% endif %}{% endblock %}
+{% block page_title %}{% if mode == 'create' %}Add Investment Holding{% else %}Edit Holding: {{ asset.name }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('investments.list_investments') }}" class="btn btn-secondary">Back to Investments</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="name">Asset Name *</label>
+          <input type="text" id="name" name="name" required value="{{ form_data.name }}" placeholder="e.g., Nifty 50 Index Fund Direct">
+        </div>
+
+        <div class="form-group">
+          <label for="asset_class">Asset Class *</label>
+          <select id="asset_class" name="asset_class" required>
+            {% for ac in asset_classes %}
+              <option value="{{ ac }}" {% if form_data.asset_class == ac %}selected{% endif %}>{{ asset_class_labels[ac] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="symbol_or_identifier">Ticker / ISIN / Folio</label>
+          <input type="text" id="symbol_or_identifier" name="symbol_or_identifier" value="{{ form_data.symbol_or_identifier }}">
+        </div>
+
+        <div class="form-group">
+          <label for="investment_account_id">Linked Investment Account</label>
+          <select id="investment_account_id" name="investment_account_id">
+            <option value="">None</option>
+            {% for acct in inv_accounts %}
+              <option value="{{ acct.id }}" {% if form_data.investment_account_id == (acct.id | string) %}selected{% endif %}>
+                {{ acct.name }} ({{ acct.type_label }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="units">Units</label>
+          <input type="text" id="units" name="units" value="{{ form_data.units }}">
+        </div>
+
+        <div class="form-group">
+          <label for="average_cost">Average Cost per Unit (₹)</label>
+          <input type="text" id="average_cost" name="average_cost" value="{{ form_data.average_cost }}">
+        </div>
+
+        <div class="form-group">
+          <label for="current_value">Current Total Value (₹) *</label>
+          <input type="text" id="current_value" name="current_value" required value="{{ form_data.current_value }}">
+        </div>
+
+        <div class="form-group">
+          <label for="valuation_date">Valuation Date</label>
+          <input type="date" id="valuation_date" name="valuation_date" value="{{ form_data.valuation_date }}">
+        </div>
+
+        <div class="form-group">
+          <label for="maturity_date">Maturity Date (for FDs / Bonds)</label>
+          <input type="date" id="maturity_date" name="maturity_date" value="{{ form_data.maturity_date }}">
+        </div>
+
+        <div class="form-group">
+          <label>&nbsp;</label>
+          <label class="checkbox-row">
+            <input type="checkbox" name="is_active" value="1" {% if form_data.is_active %}checked{% endif %}>
+            <span>Active holding</span>
+          </label>
+        </div>
+
+        <div class="form-group full-width">
+          <label for="notes">Notes</label>
+          <textarea id="notes" name="notes" rows="2">{{ form_data.notes }}</textarea>
+        </div>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1.25rem;">
+        <button type="submit" class="btn btn-primary">{% if mode == 'create' %}Create Holding{% else %}Save Changes{% endif %}</button>
+        <a href="{{ url_for('investments.list_investments') }}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

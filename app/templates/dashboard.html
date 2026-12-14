@@ -1,0 +1,363 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}Financial Overview{% endblock %}
+{% block page_subtitle %}Showing metrics for: <strong>{{ period_label }}</strong>{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('transactions.new_transaction') }}" class="btn btn-primary">+ Record Transaction</a>
+  <a href="{{ url_for('classifications.index') }}" class="btn btn-secondary">Classification &amp; Peers</a>
+  <a href="{{ url_for('exports.export_excel', start_date=start_date, end_date=end_date) }}" class="btn btn-teal">Export Excel (.xlsx)</a>
+  <a href="{{ url_for('imports.index') }}" class="btn btn-secondary">Import CSV / Excel</a>
+{% endblock %}
+
+{% block content %}
+  <!-- Period Filter Bar (GET form, no JavaScript) -->
+  <div class="card">
+    <form method="get" action="{{ url_for('dashboard.index') }}" class="filter-bar">
+      <div class="form-group">
+        <label for="period">Reporting Period</label>
+        <select id="period" name="period">
+          <option value="current_month" {% if period_key == 'current_month' %}selected{% endif %}>Current Month</option>
+          <option value="3_months" {% if period_key == '3_months' %}selected{% endif %}>Last 3 Months</option>
+          <option value="6_months" {% if period_key == '6_months' %}selected{% endif %}>Last 6 Months</option>
+          <option value="12_months" {% if period_key == '12_months' %}selected{% endif %}>Last 12 Months</option>
+          <option value="all_time" {% if period_key == 'all_time' %}selected{% endif %}>All Time</option>
+          <option value="custom" {% if period_key == 'custom' %}selected{% endif %}>Custom Dates</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="start_date">Custom Start Date</label>
+        <input type="date" id="start_date" name="start_date" value="{{ start_date }}">
+      </div>
+      <div class="form-group">
+        <label for="end_date">Custom End Date</label>
+        <input type="date" id="end_date" name="end_date" value="{{ end_date }}">
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-teal">Apply Period</button>
+        <a href="{{ url_for('dashboard.index') }}" class="btn btn-secondary">Reset</a>
+      </div>
+    </form>
+  </div>
+
+  <!-- Primary KPIs -->
+  <section class="kpi-grid" aria-label="Key Financial Metrics">
+    <div class="kpi-card">
+      <div class="kpi-label">Net Worth</div>
+      <div class="kpi-value {% if net_worth.net_worth_paise < 0 %}text-negative{% endif %}">
+        {{ net_worth.net_worth_paise | inr }}
+      </div>
+      <div class="kpi-meta">Liquid + Investments − Liabilities</div>
+    </div>
+
+    <div class="kpi-card kpi-emerald">
+      <div class="kpi-label">Liquid Balance</div>
+      <div class="kpi-value">{{ net_worth.liquid_balance_paise | inr }}</div>
+      <div class="kpi-meta">Savings, Current, Wallets &amp; Cash</div>
+    </div>
+
+    <div class="kpi-card kpi-teal">
+      <div class="kpi-label">Total Investments</div>
+      <div class="kpi-value">{{ net_worth.total_investments_paise | inr }}</div>
+      <div class="kpi-meta">
+        Holdings: {{ net_worth.investment_assets_paise | inr }}
+        {% if net_worth.investment_accounts_cash_paise != 0 %}
+          · Cash: {{ net_worth.investment_accounts_cash_paise | inr }}
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="kpi-card kpi-red">
+      <div class="kpi-label">Tracked Liabilities</div>
+      <div class="kpi-value text-negative">{{ net_worth.liabilities_paise | inr }}</div>
+      <div class="kpi-meta">Loans &amp; Credit Cards</div>
+    </div>
+  </section>
+
+  <!-- Cash Flow & Savings Rate KPIs -->
+  <section class="kpi-grid" aria-label="Period Cash Flow">
+    <div class="kpi-card kpi-emerald">
+      <div class="kpi-label">Period Income</div>
+      <div class="kpi-value text-positive">{{ period_summary.income_paise | inr }}</div>
+      <div class="kpi-meta">{{ period_label }}</div>
+    </div>
+
+    <div class="kpi-card kpi-red">
+      <div class="kpi-label">Period Expenses</div>
+      <div class="kpi-value text-negative">{{ period_summary.expense_paise | inr }}</div>
+      <div class="kpi-meta">Excludes transfers &amp; investments</div>
+    </div>
+
+    <div class="kpi-card kpi-teal">
+      <div class="kpi-label">Net Surplus</div>
+      <div class="kpi-value {% if period_summary.surplus_paise >= 0 %}text-positive{% else %}text-negative{% endif %}">
+        {{ period_summary.surplus_paise | inr(show_plus=True) }}
+      </div>
+      <div class="kpi-meta">Income minus expenses</div>
+    </div>
+
+    <div class="kpi-card kpi-amber">
+      <div class="kpi-label">Savings Rate &amp; Runway</div>
+      <div class="kpi-value">
+        {% if period_summary.savings_rate_percent is not none %}
+          {{ period_summary.savings_rate_percent }}%
+        {% else %}
+          —
+        {% endif %}
+      </div>
+      <div class="kpi-meta">
+        Emergency runway:
+        {% if projection.runway_months is not none %}
+          <strong>{{ projection.runway_months }} months</strong>
+        {% else %}
+          —
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Charts Row 1 -->
+  <div class="two-col-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Monthly Cash Flow</h2>
+        <span class="small text-muted">Last {{ chart_months }} months</span>
+      </div>
+      <img class="chart-img" src="{{ url_for('dashboard.chart_image', chart_name='cashflow', period=period_key, start_date=start_date, end_date=end_date) }}" alt="Monthly Income vs Expenses Chart">
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Expense Breakdown</h2>
+        <span class="small text-muted">{{ period_label }}</span>
+      </div>
+      <img class="chart-img" src="{{ url_for('dashboard.chart_image', chart_name='expenses', period=period_key, start_date=start_date, end_date=end_date) }}" alt="Expense Breakdown Chart">
+    </div>
+  </div>
+
+  <!-- Tables: Accounts & Expense Categories -->
+  <div class="two-col-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Active Accounts</h2>
+        <a href="{{ url_for('accounts.list_accounts') }}" class="btn btn-secondary btn-sm">Manage Accounts</a>
+      </div>
+      {% if account_balances %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Type</th>
+                <th class="text-right">Balance / Owed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in account_balances %}
+                <tr>
+                  <td>
+                    <a href="{{ url_for('transactions.list_view', account_id=row.account.id) }}">
+                      <strong>{{ row.account.name }}</strong>
+                    </a>
+                    {% if row.account.institution %}
+                      <div class="small text-muted">{{ row.account.institution }}</div>
+                    {% endif %}
+                  </td>
+                  <td><span class="badge badge-muted">{{ row.account.type_label }}</span></td>
+                  <td class="text-right tabular-nums">
+                    {% if row.account.is_liability %}
+                      <span class="text-negative">{{ row.outstanding_liability_paise | inr }} owed</span>
+                    {% else %}
+                      <span class="{% if row.current_balance_paise < 0 %}text-negative{% else %}text-positive{% endif %}">
+                        {{ row.current_balance_paise | inr }}
+                      </span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <p>No accounts added yet.</p>
+          <a href="{{ url_for('accounts.new_account') }}" class="btn btn-primary btn-sm">Add First Account</a>
+        </div>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Category Spending ({{ period_label }})</h2>
+        <a href="{{ url_for('transactions.list_view', transaction_type='EXPENSE', start_date=start_date, end_date=end_date) }}" class="btn btn-secondary btn-sm">View Expenses</a>
+      </div>
+      {% if expense_breakdown %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th class="text-right">Spent</th>
+                <th class="text-right">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in expense_breakdown %}
+                <tr>
+                  <td>{{ item.category_name }}</td>
+                  <td class="text-right tabular-nums text-negative">{{ item.total_paise | inr }}</td>
+                  <td class="text-right tabular-nums">{{ item.share_percent }}%</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="empty-state">No expenses recorded in {{ period_label }}.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Asset Allocation -->
+  <div class="two-col-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Asset Allocation</h2>
+        <a href="{{ url_for('investments.list_investments') }}" class="btn btn-secondary btn-sm">Manage Holdings</a>
+      </div>
+      <img class="chart-img" src="{{ url_for('dashboard.chart_image', chart_name='allocation') }}" alt="Asset Allocation Chart">
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Allocation Breakdown</h2>
+      </div>
+      {% if asset_allocation %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Asset Class</th>
+                <th class="text-right">Current Value</th>
+                <th class="text-right">Allocation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in asset_allocation %}
+                <tr>
+                  <td><strong>{{ item.label }}</strong></td>
+                  <td class="text-right tabular-nums">{{ item.total_paise | inr }}</td>
+                  <td class="text-right tabular-nums">{{ item.share_percent }}%</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <p>No active investment holdings yet.</p>
+          <a href="{{ url_for('investments.new_asset') }}" class="btn btn-teal btn-sm">Add Investment Asset</a>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Runway & Future Corpus Projection -->
+  <section class="card" aria-label="Future Corpus Projection">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Runway &amp; Future Corpus Projection</h2>
+        <div class="small text-muted">
+          <strong>Estimate only — not a guaranteed return.</strong> Adjust assumptions and recalculate below.
+        </div>
+      </div>
+    </div>
+
+    {% if proj_error %}
+      <div class="alert alert-warning">{{ proj_error }}</div>
+    {% endif %}
+
+    <form method="get" action="{{ url_for('dashboard.index') }}" class="filter-bar" style="margin-bottom: 1.25rem;">
+      <input type="hidden" name="period" value="{{ period_key }}">
+      {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
+      {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
+
+      <div class="form-group">
+        <label for="proj_corpus">Starting Investable Corpus (₹)</label>
+        <input type="text" id="proj_corpus" name="proj_corpus" value="{{ proj_corpus_input }}">
+      </div>
+      <div class="form-group">
+        <label for="proj_surplus">Assumed Monthly Surplus (₹)</label>
+        <input type="text" id="proj_surplus" name="proj_surplus" value="{{ proj_surplus_input }}">
+      </div>
+      <div class="form-group">
+        <label for="proj_months">Horizon (Months)</label>
+        <input type="number" id="proj_months" name="proj_months" min="1" max="600" value="{{ projection.months }}">
+      </div>
+      <div class="form-group">
+        <label for="proj_return">Assumed Annual Return (%)</label>
+        <input type="text" id="proj_return" name="proj_return" value="{{ projection.annual_return_percent }}">
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-primary">Recalculate Estimate</button>
+      </div>
+    </form>
+
+    <div class="three-col-grid" style="margin-bottom: 1.25rem;">
+      <div class="kpi-card kpi-teal">
+        <div class="kpi-label">Projected Future Corpus</div>
+        <div class="kpi-value">{{ projection.future_corpus_paise | inr }}</div>
+        <div class="kpi-meta">After {{ projection.months }} months @ {{ projection.annual_return_percent }}% p.a.</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Principal + Surplus</div>
+        <div class="kpi-value">{{ projection.total_contributions_paise | inr }}</div>
+        <div class="kpi-meta">{{ projection.starting_corpus_paise | inr }} + ({{ projection.monthly_surplus_paise | inr }} × {{ projection.months }})</div>
+      </div>
+      <div class="kpi-card kpi-emerald">
+        <div class="kpi-label">Estimated Compounding Growth</div>
+        <div class="kpi-value text-positive">{{ projection.estimated_growth_paise | inr(show_plus=True) }}</div>
+        <div class="kpi-meta">
+          Runway: {% if projection.runway_months is not none %}{{ projection.runway_months }} months{% else %}—{% endif %}
+          (Avg expense: {{ projection.average_monthly_expense_paise | inr }}/mo)
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col-grid" style="margin-bottom: 0;">
+      <div>
+        <img class="chart-img" src="{{ url_for('dashboard.chart_image', chart_name='projection', period=period_key, proj_months=projection.months, proj_return=projection.annual_return_percent, proj_corpus=proj_corpus_input, proj_surplus=proj_surplus_input) }}" alt="Future Corpus Projection Chart">
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Milestone</th>
+              <th class="text-right">Contributed</th>
+              <th class="text-right">Estimated Corpus</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for pt in projection.schedule %}
+              <tr>
+                <td><strong>{{ pt.label }}</strong> <span class="small text-muted">(Mo {{ pt.month }})</span></td>
+                <td class="text-right tabular-nums">{{ pt.total_contributed_paise | inr }}</td>
+                <td class="text-right tabular-nums text-positive">{{ pt.projected_corpus_paise | inr }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('dashboard.save_assumptions') }}" style="margin-top: 1rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="period" value="{{ period_key }}">
+      <input type="hidden" name="proj_months" value="{{ projection.months }}">
+      <input type="hidden" name="proj_return" value="{{ projection.annual_return_percent }}">
+      <input type="hidden" name="proj_corpus" value="{{ proj_corpus_input }}">
+      <input type="hidden" name="proj_surplus" value="{{ proj_surplus_input }}">
+      <button type="submit" class="btn btn-secondary btn-sm">Save Horizon &amp; Return % as Default Assumptions</button>
+    </form>
+  </section>
+{% endblock %}

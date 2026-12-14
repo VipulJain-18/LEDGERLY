@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Update Valuation{% endblock %}
+{% block page_title %}Valuation History: {{ asset.name }}{% endblock %}
+{% block page_subtitle %}{{ asset.asset_class_label }} · Current Value: {{ asset.current_value_paise | inr }}{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('investments.list_investments') }}" class="btn btn-secondary">Back to Investments</a>
+{% endblock %}
+
+{% block content %}
+  <div class="two-col-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Record Valuation Snapshot</h2>
+      </div>
+      {% if error %}
+        <div class="alert alert-danger">{{ error }}</div>
+      {% endif %}
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="valuation_date">Valuation Date *</label>
+            <input type="date" id="valuation_date" name="valuation_date" required value="{{ form_data.valuation_date }}">
+          </div>
+          <div class="form-group">
+            <label for="value_inr">Total Value (₹ INR) *</label>
+            <input type="text" id="value_inr" name="value_inr" required value="{{ form_data.value_inr }}">
+          </div>
+          <div class="form-group">
+            <label for="units">Units at Date</label>
+            <input type="text" id="units" name="units" value="{{ form_data.units }}">
+          </div>
+          <div class="form-group">
+            <label for="source">Source</label>
+            <input type="text" id="source" name="source" value="{{ form_data.source }}">
+          </div>
+          <div class="form-group full-width">
+            <label for="notes">Notes</label>
+            <input type="text" id="notes" name="notes" value="{{ form_data.notes }}">
+          </div>
+        </div>
+        <div class="btn-group" style="margin-top: 1rem;">
+          <button type="submit" class="btn btn-primary">Save Valuation</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Snapshot History</h2>
+      </div>
+      {% if asset.valuation_snapshots %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th class="text-right">Units</th>
+                <th class="text-right">Value</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for snap in asset.valuation_snapshots %}
+                <tr>
+                  <td class="tabular-nums">{{ snap.valuation_date }}</td>
+                  <td class="text-right tabular-nums">{{ snap.units }}</td>
+                  <td class="text-right tabular-nums"><strong>{{ snap.value_paise | inr }}</strong></td>
+                  <td class="small text-muted">{{ snap.source or "—" }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="empty-state">No valuation snapshots recorded yet.</div>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

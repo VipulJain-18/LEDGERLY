@@ -1,0 +1,9 @@
+Flask>=3.0.0
+Flask-WTF>=1.2.1
+WTForms>=3.1.2
+SQLAlchemy>=2.0.30
+matplotlib>=3.9.0
+openpyxl>=3.1.2
+python-dotenv>=1.0.1
+gunicorn>=22.0.0
+pytest>=8.0.0

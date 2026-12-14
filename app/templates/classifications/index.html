@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+{% block title %}Classification &amp; Peer Settlements{% endblock %}
+{% block page_title %}Transaction Classification &amp; Peer Settlements{% endblock %}
+{% block page_subtitle %}Personal Accounting Bridge, Category Classification, Counterparty Ledger &amp; Auto-Rules{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('exports.export_excel', start_date=filters.start_date or '', end_date=filters.end_date or '', account_id=filters.account_id or '') }}" class="btn btn-teal">Export Excel Report (.xlsx)</a>
+  <a href="{{ url_for('exports.export_transactions', start_date=filters.start_date or '', end_date=filters.end_date or '', account_id=filters.account_id or '') }}" class="btn btn-secondary">Export CSV</a>
+{% endblock %}
+
+{% block content %}
+  <!-- Scope Filter + Auto-Classify Actions -->
+  <div class="card">
+    <form method="get" action="{{ url_for('classifications.index') }}" class="filter-bar">
+      <div class="form-group">
+        <label for="start_date">From Date</label>
+        <input type="date" id="start_date" name="start_date" value="{{ filters.start_date or '' }}">
+      </div>
+      <div class="form-group">
+        <label for="end_date">To Date</label>
+        <input type="date" id="end_date" name="end_date" value="{{ filters.end_date or '' }}">
+      </div>
+      <div class="form-group">
+        <label for="account_id">Account Scope</label>
+        <select id="account_id" name="account_id">
+          <option value="">All Accounts</option>
+          {% for acct in accounts %}
+            <option value="{{ acct.id }}" {% if filters.account_id == acct.id %}selected{% endif %}>{{ acct.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-teal">Apply Filter</button>
+        <a href="{{ url_for('classifications.index') }}" class="btn btn-secondary">Reset</a>
+      </div>
+    </form>
+  </div>
+
+  <!-- Run Auto-Classification Controls -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Auto-Classify Ledger Transactions</h2>
+      <span class="small text-muted">Apply built-in + custom rules to categorize uncategorized or existing entries</span>
+    </div>
+    <form method="post" action="{{ url_for('classifications.run_auto_classify') }}" class="filter-bar">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label for="account_holder_hint">Your Name (for Self-Transfer detection)</label>
+        <input type="text" id="account_holder_hint" name="account_holder_hint" placeholder="e.g., Vipul Jain">
+      </div>
+      <div class="form-group">
+        <label>&nbsp;</label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="overwrite" value="1">
+          <span>Overwrite already-classified categories</span>
+        </label>
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-primary">Run Auto-Classification</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Section 2: Personal Accounting Bridge -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Personal Accounting Bridge — Core Living vs. Peer, Family &amp; Capital Flows</h2>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Flow Group</th>
+            <th>Included Categories</th>
+            <th class="text-right">Inflow (₹)</th>
+            <th class="text-right">Outflow (₹)</th>
+            <th class="text-right">Net Impact (₹)</th>
+            <th class="text-right">Outflow Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in bridge_rows %}
+            <tr>
+              <td><strong>{{ row.code }}. {{ row.group_name }}</strong></td>
+              <td class="small text-muted">{{ row.included_categories }}</td>
+              <td class="text-right tabular-nums text-positive">{{ row.inflow_paise | inr }}</td>
+              <td class="text-right tabular-nums text-negative">{{ row.outflow_paise | inr }}</td>
+              <td class="text-right tabular-nums {% if row.net_paise >= 0 %}text-positive{% else %}text-negative{% endif %}">
+                {{ row.net_paise | inr(show_plus=True) }}
+              </td>
+              <td class="text-right tabular-nums">{{ row.outflow_share_pct }}%</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Section 1: Category Classification Summary -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Inflow &amp; Outflow Classification by Category ({{ total_txns }} Transactions)</h2>
+    </div>
+    {% if category_rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Flow Nature</th>
+              <th class="text-right">Txns</th>
+              <th class="text-right">Total Inflow</th>
+              <th class="text-right">% Inflow</th>
+              <th class="text-right">Total Outflow</th>
+              <th class="text-right">% Outflow</th>
+              <th class="text-right">Net Flow</th>
+              <th class="text-right">Avg Txn</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in category_rows %}
+              <tr>
+                <td><strong>{{ r.category_name }}</strong></td>
+                <td><span class="badge badge-muted">{{ r.flow_nature }}</span></td>
+                <td class="text-right tabular-nums">{{ r.txn_count }}</td>
+                <td class="text-right tabular-nums text-positive">{{ r.inflow_paise | inr }}</td>
+                <td class="text-right tabular-nums">{{ r.inflow_pct }}%</td>
+                <td class="text-right tabular-nums text-negative">{{ r.outflow_paise | inr }}</td>
+                <td class="text-right tabular-nums">{{ r.outflow_pct }}%</td>
+                <td class="text-right tabular-nums {% if r.net_paise >= 0 %}text-positive{% else %}text-negative{% endif %}">
+                  {{ r.net_paise | inr(show_plus=True) }}
+                </td>
+                <td class="text-right tabular-nums">{{ r.avg_txn_paise | inr }}</td>
+              </tr>
+            {% endfor %}
+            <tr style="background-color: #EDF2F7; font-weight: 700;">
+              <td>TOTAL ALL CATEGORIES</td>
+              <td>All Flows</td>
+              <td class="text-right tabular-nums">{{ total_txns }}</td>
+              <td class="text-right tabular-nums">{{ total_inflow | inr }}</td>
+              <td class="text-right tabular-nums">100.0%</td>
+              <td class="text-right tabular-nums">{{ total_outflow | inr }}</td>
+              <td class="text-right tabular-nums">100.0%</td>
+              <td class="text-right tabular-nums">{{ (total_inflow - total_outflow) | inr(show_plus=True) }}</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">No transactions in the selected filter scope.</div>
+    {% endif %}
+  </div>
+
+  <!-- Peer, Friend & Family Net Settlement Ledger -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Peer, Friend &amp; Family Net Settlement Ledger</h2>
+      <span class="small text-muted">Tracks split-bill receivables/payables, family transfers &amp; recurring entities</span>
+    </div>
+    {% if peer_rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Person / Entity</th>
+              <th>Group</th>
+              <th class="text-right">Txns</th>
+              <th class="text-right">Received (Inflow)</th>
+              <th class="text-right">Sent (Outflow)</th>
+              <th class="text-right">Net Position</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in peer_rows %}
+              <tr>
+                <td><strong>{{ p.person_entity }}</strong></td>
+                <td><span class="badge badge-muted">{{ p.relationship_group }}</span></td>
+                <td class="text-right tabular-nums">{{ p.txn_count }}</td>
+                <td class="text-right tabular-nums text-positive">{{ p.received_paise | inr }}</td>
+                <td class="text-right tabular-nums text-negative">{{ p.sent_paise | inr }}</td>
+                <td class="text-right tabular-nums {% if p.net_paise >= 0 %}text-positive{% else %}text-negative{% endif %}">
+                  {{ p.net_paise | inr(show_plus=True) }}
+                </td>
+                <td>
+                  {% if p.status == 'Settled' %}
+                    <span class="badge badge-muted">Settled</span>
+                  {% elif p.status == 'Net Received' %}
+                    <span class="badge badge-income">Net Received</span>
+                  {% else %}
+                    <span class="badge badge-warning">Net Paid / Receivable</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">No peer or family counterparty transactions found in this period.</div>
+    {% endif %}
+  </div>
+
+  <!-- Custom Classification Rules -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Custom Classification &amp; Counterparty Rules</h2>
+    </div>
+    <form method="post" action="{{ url_for('classifications.add_rule') }}" class="filter-bar" style="margin-bottom: 1rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label for="keyword">Narration / Counterparty Keyword *</label>
+        <input type="text" id="keyword" name="keyword" required placeholder="e.g., GUNAMALA or PREPCACS">
+      </div>
+      <div class="form-group">
+        <label for="category_name">Target Category *</label>
+        <select id="category_name" name="category_name" required>
+          {% for cname in known_categories %}
+            <option value="{{ cname }}">{{ cname }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="sub_category">Sub-Category Label</label>
+        <input type="text" id="sub_category" name="sub_category" placeholder="e.g., Family Transfer">
+      </div>
+      <div class="form-group">
+        <label for="relationship_group">Relationship Group (Optional)</label>
+        <select id="relationship_group" name="relationship_group">
+          <option value="">Auto</option>
+          <option value="Friend / Peer">Friend / Peer</option>
+          <option value="Family">Family</option>
+          <option value="Family (Mother / Nominee)">Family (Mother / Nominee)</option>
+          <option value="Accommodation / Rent">Accommodation / Rent</option>
+          <option value="Brokerage / Investments">Brokerage / Investments</option>
+        </select>
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-primary">Add Rule</button>
+      </div>
+    </form>
+
+    {% if custom_rules %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Keyword</th>
+              <th>Category</th>
+              <th>Sub-Category</th>
+              <th>Relationship Group</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rule in custom_rules %}
+              <tr>
+                <td><code>{{ rule.keyword }}</code></td>
+                <td><strong>{{ rule.category_name }}</strong></td>
+                <td>{{ rule.sub_category or "—" }}</td>
+                <td>{{ rule.relationship_group or "Auto" }}</td>
+                <td>
+                  <form method="post" action="{{ url_for('classifications.delete_rule') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="rule_index" value="{{ loop.index0 }}">
+                    <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="small text-muted">No custom rules saved yet. Built-in Indian bank/UPI rules are active automatically.</p>
+    {% endif %}
+  </div>
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Import Holdings{% endblock %}
+{% block page_title %}Import Investment Holdings (Groww / Excel / CSV){% endblock %}
+{% block page_subtitle %}Upload Groww Holdings Statement (.xlsx) or CSV to add/update holdings and valuation snapshots{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('investments.list_investments') }}" class="btn btn-secondary">Back to Investments</a>
+  <a href="{{ url_for('investments.export_excel') }}" class="btn btn-teal">Export Current Holdings (.xlsx)</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Step 1: Upload Groww Holdings Statement (.xlsx or .csv)</h2>
+    </div>
+
+    <form method="post" action="{{ url_for('investments.preview_import') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="holdings_file">Holdings Statement File (.xlsx or .csv) *</label>
+          <input type="file" id="holdings_file" name="holdings_file" accept=".xlsx,.csv" required>
+          <div class="form-hint">Supports Groww Holdings Statements (with <code>Name</code>, <code>Unique Client Code</code>, <code>Holdings statement ... as on DD-MM-YYYY</code>, <code>Summary</code>, and columns <code>Stock Name</code>, <code>ISIN</code>, <code>Quantity</code>, <code>Average buy price</code>, <code>Buy value</code>, <code>Closing price</code>, <code>Closing value</code>).</div>
+        </div>
+
+        <div class="form-group">
+          <label for="default_asset_class">Default Asset Class</label>
+          <select id="default_asset_class" name="default_asset_class">
+            {% for ac in asset_classes %}
+              <option value="{{ ac }}" {% if ac == 'EQUITY' %}selected{% endif %}>{{ asset_class_labels[ac] }}</option>
+            {% endfor %}
+          </select>
+          <div class="form-hint">Auto-switches to Mutual Funds if headers contain Scheme Name / Folio.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="default_account_id">Link to Existing Investment Account (Optional)</label>
+          <select id="default_account_id" name="default_account_id">
+            <option value="">None / Create below...</option>
+            {% for acct in inv_accounts %}
+              <option value="{{ acct.id }}">{{ acct.name }} ({{ acct.type_label }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="new_account_name">Or Create New Investment Account (Optional)</label>
+          <input type="text" id="new_account_name" name="new_account_name" placeholder="e.g., Groww Demat">
+        </div>
+
+        <div class="form-group">
+          <label for="new_account_type">New Investment Account Type</label>
+          <select id="new_account_type" name="new_account_type">
+            <option value="EQUITY" selected>Equity / Demat</option>
+            <option value="MUTUAL_FUND">Mutual Fund Account</option>
+            <option value="FIXED_DEPOSIT">Fixed Deposit</option>
+            <option value="OTHER_INVESTMENT">Other Investment</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="valuation_date_override">Override Valuation Date (Optional)</label>
+          <input type="date" id="valuation_date_override" name="valuation_date_override">
+          <div class="form-hint">Leave blank to auto-detect from <code>as on DD-MM-YYYY</code> in the Groww header.</div>
+        </div>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1.25rem;">
+        <button type="submit" class="btn btn-primary">Preview Holdings Statement</button>
+      </div>
+    </form>
+  </div>
+{% endblock %}

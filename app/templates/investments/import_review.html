@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Review Holdings Import{% endblock %}
+{% block page_title %}Step 2: Review Holdings Statement{% endblock %}
+{% block page_subtitle %}File: <strong>{{ preview.filename }}</strong> · As on {{ preview.statement_date }}{% if preview.client_code %} · UCC {{ preview.client_code }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('investments.import_page') }}" class="btn btn-secondary">Cancel &amp; Upload Another</a>
+{% endblock %}
+
+{% block content %}
+  <section class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+    <div class="kpi-card kpi-emerald">
+      <div class="kpi-label">New Holdings</div>
+      <div class="kpi-value text-positive">{{ preview.new_count }}</div>
+      <div class="kpi-meta">Will be created with valuation snapshot</div>
+    </div>
+    <div class="kpi-card kpi-teal">
+      <div class="kpi-label">Matched Updates</div>
+      <div class="kpi-value">{{ preview.update_count }}</div>
+      <div class="kpi-meta">Matched by ISIN / Name — updates quantity &amp; valuation</div>
+    </div>
+    <div class="kpi-card kpi-red">
+      <div class="kpi-label">Errors</div>
+      <div class="kpi-value text-negative">{{ preview.error_count }}</div>
+      <div class="kpi-meta">Automatically excluded</div>
+    </div>
+  </section>
+
+  <div class="card">
+    <form method="post" action="{{ url_for('investments.commit_import') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="preview_token" value="{{ preview.token }}">
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Import?</th>
+              <th>Status</th>
+              <th>Stock / Asset Name</th>
+              <th>ISIN / ID</th>
+              <th>Class</th>
+              <th class="text-right">Qty</th>
+              <th class="text-right">Avg Buy Price</th>
+              <th class="text-right">Buy Value</th>
+              <th class="text-right">Closing Value</th>
+              <th class="text-right">Unrealised P&amp;L</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview.rows %}
+              <tr>
+                <td>
+                  {% if row.status != 'ERROR' %}
+                    <input type="checkbox" name="include_row" value="{{ row.row_number }}" checked aria-label="Include {{ row.name }}">
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+                <td>
+                  {% if row.status == 'NEW' %}
+                    <span class="badge badge-income">NEW</span>
+                  {% elif row.status == 'UPDATE' %}
+                    <span class="badge badge-transfer">UPDATE</span>
+                  {% else %}
+                    <span class="badge badge-expense">ERROR</span>
+                  {% endif %}
+                </td>
+                <td><strong>{{ row.name }}</strong></td>
+                <td class="small">{{ row.symbol_or_identifier or "—" }}</td>
+                <td><span class="badge badge-investment">{{ asset_class_labels.get(row.asset_class, row.asset_class) }}</span></td>
+                <td class="text-right tabular-nums">{{ row.units }}</td>
+                <td class="text-right tabular-nums">{{ row.average_cost_paise | inr }}</td>
+                <td class="text-right tabular-nums">{{ row.buy_value_paise | inr }}</td>
+                <td class="text-right tabular-nums"><strong>{{ row.current_value_paise | inr }}</strong></td>
+                <td class="text-right tabular-nums {% if row.unrealized_pnl_paise >= 0 %}text-positive{% else %}text-negative{% endif %}">
+                  {{ row.unrealized_pnl_paise | inr(show_plus=True) }}
+                </td>
+                <td class="small">
+                  {% if row.error %}
+                    <span class="text-negative">{{ row.error }}</span>
+                  {% else %}
+                    <span class="text-muted">Val date {{ row.valuation_date }}</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1.25rem;">
+        <button type="submit" class="btn btn-primary">Confirm &amp; Import Selected Holdings</button>
+        <a href="{{ url_for('investments.import_page') }}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

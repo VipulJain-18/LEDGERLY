@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Ledgerly{% endblock %} — Private Personal Finance</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">Ledgerly</div>
+        <div class="brand-sub">INR Personal Finance</div>
+      </div>
+
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="{{ url_for('dashboard.index') }}" class="nav-link {% if request.blueprint == 'dashboard' %}active{% endif %}">Dashboard</a>
+        <a href="{{ url_for('transactions.list_view') }}" class="nav-link {% if request.blueprint == 'transactions' %}active{% endif %}">Transactions</a>
+        <a href="{{ url_for('classifications.index') }}" class="nav-link {% if request.blueprint == 'classifications' %}active{% endif %}">Classification &amp; Peers</a>
+        <a href="{{ url_for('accounts.list_accounts') }}" class="nav-link {% if request.blueprint == 'accounts' %}active{% endif %}">Accounts</a>
+        <a href="{{ url_for('categories.list_categories') }}" class="nav-link {% if request.blueprint == 'categories' %}active{% endif %}">Categories</a>
+        <a href="{{ url_for('investments.list_investments') }}" class="nav-link {% if request.blueprint == 'investments' %}active{% endif %}">Investments</a>
+        <a href="{{ url_for('imports.index') }}" class="nav-link {% if request.blueprint == 'imports' %}active{% endif %}">Import / Export</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <form method="post" action="{{ url_for('login.logout_view') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-sidebar-logout">Sign Out ({{ session.get('user_id', 'Admin') }})</button>
+        </form>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 class="topbar-title">{% block page_title %}Dashboard{% endblock %}</h1>
+          <div class="topbar-subtitle">{% block page_subtitle %}{% endblock %}</div>
+        </div>
+        <div class="btn-group">
+          {% block topbar_actions %}{% endblock %}
+        </div>
+      </header>
+
+      <main class="page-content">
+        {% if default_creds_active %}
+          <div class="alert alert-warning">
+            <strong>Security notice:</strong> Default <code>Admin</code> / <code>Admin</code> credentials are active. Update <code>ADMIN_USER_ID</code> and <code>ADMIN_PASSWORD</code> in your environment before any public exposure.
+          </div>
+        {% endif %}
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="alert alert-{{ category }}">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+</body>
+</html>

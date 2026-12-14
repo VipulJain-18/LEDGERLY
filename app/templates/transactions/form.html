@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'create' %}New Transaction{% else %}Edit Transaction{% endif %}{% endblock %}
+{% block page_title %}{% if mode == 'create' %}Record Transaction{% else %}Edit Transaction #{{ txn.id }}{% endif %}{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('transactions.list_view') }}" class="btn btn-secondary">Back to Ledger</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    {% if not accounts %}
+      <div class="alert alert-warning">
+        You need at least one account before recording transactions.
+        <a href="{{ url_for('accounts.new_account') }}">Create an account first</a>.
+      </div>
+    {% endif %}
+
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="transaction_date">Transaction Date *</label>
+          <input type="date" id="transaction_date" name="transaction_date" required value="{{ form_data.transaction_date }}">
+        </div>
+
+        <div class="form-group">
+          <label for="transaction_type">Transaction Type *</label>
+          <select id="transaction_type" name="transaction_type" required>
+            {% for t in transaction_types %}
+              <option value="{{ t }}" {% if form_data.transaction_type == t %}selected{% endif %}>{{ t }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="amount">Amount (₹ INR) *</label>
+          <input type="text" id="amount" name="amount" required value="{{ form_data.amount }}" placeholder="e.g., 1250.00">
+        </div>
+
+        <div class="form-group">
+          <label for="account_id">Source / Primary Account *</label>
+          <select id="account_id" name="account_id" required>
+            <option value="">Select Account...</option>
+            {% for acct in accounts %}
+              <option value="{{ acct.id }}" {% if form_data.account_id == (acct.id | string) %}selected{% endif %}>
+                {{ acct.name }} ({{ acct.type_label }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="category_id">Category (Income / Expense)</label>
+          <select id="category_id" name="category_id">
+            <option value="">None / Not Applicable</option>
+            {% for cat in categories %}
+              <option value="{{ cat.id }}" {% if form_data.category_id == (cat.id | string) %}selected{% endif %}>
+                [{{ cat.category_type }}] {{ cat.full_name }}
+              </option>
+            {% endfor %}
+          </select>
+          <div class="form-hint">Ignored for Transfer &amp; Investment transactions.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="payment_mode">Payment Mode</label>
+          <select id="payment_mode" name="payment_mode">
+            {% for pm in payment_modes %}
+              <option value="{{ pm }}" {% if form_data.payment_mode == pm %}selected{% endif %}>{{ payment_mode_labels[pm] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="description">Description</label>
+          <input type="text" id="description" name="description" value="{{ form_data.description }}" placeholder="Merchant, payee, or summary">
+        </div>
+
+        <div class="form-group">
+          <label for="sub_category_text">Sub-category / Tag</label>
+          <input type="text" id="sub_category_text" name="sub_category_text" value="{{ form_data.sub_category_text }}" placeholder="Optional label">
+        </div>
+      </div>
+
+      <fieldset class="fieldset-box">
+        <legend>Transfer Destination (Required only when Type = TRANSFER)</legend>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="destination_account_id">Destination Account</label>
+            <select id="destination_account_id" name="destination_account_id">
+              <option value="">None</option>
+              {% for acct in accounts %}
+                <option value="{{ acct.id }}" {% if form_data.destination_account_id == (acct.id | string) %}selected{% endif %}>
+                  {{ acct.name }} ({{ acct.type_label }})
+                </option>
+              {% endfor %}
+            </select>
+            <div class="form-hint">Must differ from Source Account. Leave as None for Income, Expense, or Investment.</div>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="fieldset-box">
+        <legend>Investment Holding Link (Optional — used when Type = INVESTMENT)</legend>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="investment_asset_id">Investment Asset</label>
+            <select id="investment_asset_id" name="investment_asset_id">
+              <option value="">None (Cash movement only)</option>
+              {% for asset in assets %}
+                <option value="{{ asset.id }}" {% if form_data.investment_asset_id == (asset.id | string) %}selected{% endif %}>
+                  {{ asset.name }} ({{ asset.asset_class_label }})
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="investment_activity_type">Activity Type</label>
+            <select id="investment_activity_type" name="investment_activity_type">
+              {% for act in activity_types %}
+                <option value="{{ act }}" {% if form_data.investment_activity_type == act %}selected{% endif %}>{{ act }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="investment_units">Units</label>
+            <input type="text" id="investment_units" name="investment_units" value="{{ form_data.investment_units }}">
+          </div>
+          <div class="form-group">
+            <label for="investment_unit_price">Unit Price (₹)</label>
+            <input type="text" id="investment_unit_price" name="investment_unit_price" value="{{ form_data.investment_unit_price }}">
+          </div>
+          <div class="form-group">
+            <label for="investment_charges">Charges / Fees (₹)</label>
+            <input type="text" id="investment_charges" name="investment_charges" value="{{ form_data.investment_charges }}">
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="form-grid" style="margin-top: 1rem;">
+        <div class="form-group full-width">
+          <label for="notes">Notes</label>
+          <textarea id="notes" name="notes" rows="2">{{ form_data.notes }}</textarea>
+        </div>
+        <div class="form-group full-width">
+          <label class="checkbox-row">
+            <input type="checkbox" name="is_recurring" value="1" {% if form_data.is_recurring %}checked{% endif %}>
+            <span>Mark as recurring transaction</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1.25rem;">
+        <button type="submit" class="btn btn-primary">{% if mode == 'create' %}Save Transaction{% else %}Update Transaction{% endif %}</button>
+        <a href="{{ url_for('transactions.list_view') }}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Review Import{% endblock %}
+{% block page_title %}Step 2: Review Import &amp; Potential Duplicates{% endblock %}
+{% block page_subtitle %}File: <strong>{{ preview.filename }}</strong> ({{ preview.file_format }}){% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('imports.index') }}" class="btn btn-secondary">Cancel &amp; Upload Another</a>
+{% endblock %}
+
+{% block content %}
+  <section class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+    <div class="kpi-card kpi-emerald">
+      <div class="kpi-label">New Valid Rows</div>
+      <div class="kpi-value text-positive">{{ preview.new_count }}</div>
+      <div class="kpi-meta">Pre-selected for import</div>
+    </div>
+    <div class="kpi-card kpi-amber">
+      <div class="kpi-label">Potential Duplicates</div>
+      <div class="kpi-value">{{ preview.duplicate_count }}</div>
+      <div class="kpi-meta">Unchecked by default — check only if intentional</div>
+    </div>
+    <div class="kpi-card kpi-red">
+      <div class="kpi-label">Validation Errors</div>
+      <div class="kpi-value text-negative">{{ preview.error_count }}</div>
+      <div class="kpi-meta">Automatically excluded</div>
+    </div>
+  </section>
+
+  <div class="card">
+    <form method="post" action="{{ url_for('imports.commit_import') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="preview_token" value="{{ preview.token }}">
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Import?</th>
+              <th>Row</th>
+              <th>Status</th>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Account</th>
+              <th>Category</th>
+              <th>Description</th>
+              <th class="text-right">Amount</th>
+              <th>Review Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview.rows %}
+              <tr>
+                <td>
+                  {% if row.status == 'NEW' %}
+                    <input type="checkbox" name="include_row" value="{{ row.row_number }}" checked aria-label="Include row {{ row.row_number }}">
+                  {% elif row.status == 'DUPLICATE' %}
+                    <input type="checkbox" name="include_row" value="{{ row.row_number }}" aria-label="Override duplicate row {{ row.row_number }}">
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+                <td class="tabular-nums">{{ row.row_number }}</td>
+                <td>
+                  {% if row.status == 'NEW' %}
+                    <span class="badge badge-income">NEW</span>
+                  {% elif row.status == 'DUPLICATE' %}
+                    <span class="badge badge-warning">DUPLICATE</span>
+                  {% else %}
+                    <span class="badge badge-expense">ERROR</span>
+                  {% endif %}
+                </td>
+                <td class="tabular-nums">{{ row.transaction_date }}</td>
+                <td>{{ row.transaction_type }}</td>
+                <td>
+                  {{ row.account_name }}
+                  {% if row.destination_account_name %} → {{ row.destination_account_name }}{% endif %}
+                </td>
+                <td>
+                  {% if row.category_name %}
+                    <strong>{{ row.category_name }}</strong>
+                    {% if row.sub_category_text %}
+                      <div class="small text-muted">{{ row.sub_category_text }}</div>
+                    {% endif %}
+                  {% else %}
+                    —
+                  {% endif %}
+                </td>
+                <td>{{ row.description or "—" }}</td>
+                <td class="text-right tabular-nums">
+                  {% if row.amount_paise > 0 %}{{ row.amount_paise | inr }}{% else %}—{% endif %}
+                </td>
+                <td class="small">
+                  {% if row.error %}
+                    <span class="text-negative">{{ row.error }}</span>
+                  {% elif row.duplicate_reason %}
+                    <span>{{ row.duplicate_reason }}</span>
+                  {% else %}
+                    <span class="text-muted">Ready</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="btn-group" style="margin-top: 1.25rem;">
+        <button type="submit" class="btn btn-primary">Confirm &amp; Import Selected Rows</button>
+        <a href="{{ url_for('imports.index') }}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

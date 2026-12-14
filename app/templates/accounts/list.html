@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Accounts{% endblock %}
+{% block page_title %}Accounts{% endblock %}
+{% block page_subtitle %}Savings, current, wallets, cash, investment accounts, and liabilities{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('accounts.new_account') }}" class="btn btn-primary">+ New Account</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <form method="get" action="{{ url_for('accounts.list_accounts') }}" class="filter-bar">
+      <div class="form-group">
+        <label for="account_type">Account Type</label>
+        <select id="account_type" name="account_type">
+          <option value="">All Types</option>
+          {% for t in account_types %}
+            <option value="{{ t }}" {% if filter_type == t %}selected{% endif %}>{{ account_type_labels[t] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>&nbsp;</label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="show_inactive" value="1" {% if show_inactive %}checked{% endif %}>
+          <span>Include inactive accounts</span>
+        </label>
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-teal">Filter</button>
+        <a href="{{ url_for('accounts.list_accounts') }}" class="btn btn-secondary">Reset</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    {% if balances %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Account Name</th>
+              <th>Type</th>
+              <th>Institution</th>
+              <th class="text-right">Opening Balance</th>
+              <th class="text-right">Current Balance</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in balances %}
+              <tr>
+                <td>
+                  <strong>{{ row.account.name }}</strong>
+                  {% if row.account.account_number_last4 %}
+                    <span class="small text-muted">•••• {{ row.account.account_number_last4 }}</span>
+                  {% endif %}
+                </td>
+                <td><span class="badge badge-muted">{{ row.account.type_label }}</span></td>
+                <td>{{ row.account.institution or "—" }}</td>
+                <td class="text-right tabular-nums">{{ row.opening_balance_paise | inr }}</td>
+                <td class="text-right tabular-nums">
+                  {% if row.account.is_liability %}
+                    <span class="text-negative">{{ row.outstanding_liability_paise | inr }} owed</span>
+                  {% else %}
+                    <span class="{% if row.current_balance_paise < 0 %}text-negative{% else %}text-positive{% endif %}">
+                      {{ row.current_balance_paise | inr }}
+                    </span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if row.account.is_active %}
+                    <span class="badge badge-income">Active</span>
+                  {% else %}
+                    <span class="badge badge-muted">Inactive</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="btn-group">
+                    <a href="{{ url_for('transactions.list_view', account_id=row.account.id) }}" class="btn btn-secondary btn-sm">Ledger</a>
+                    <a href="{{ url_for('accounts.edit_account', account_id=row.account.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <p>No accounts match the selected filter.</p>
+        <a href="{{ url_for('accounts.new_account') }}" class="btn btn-primary">Create an Account</a>
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}
