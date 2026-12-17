@@ -19,6 +19,7 @@ from matplotlib.ticker import FuncFormatter
 from app.services.analytics import (
     AssetAllocationItem,
     CategoryBreakdownItem,
+    HoldingAllocationItem,
     MonthlyCashflowPoint,
 )
 from app.services.projections import ProjectionResult
@@ -206,6 +207,73 @@ def generate_asset_allocation_chart(
             bar.get_width() + (max_val * 0.015),
             bar.get_y() + bar.get_height() / 2,
             f"{item.share_percent}%",
+            va="center",
+            fontsize=8.5,
+            color=SLATE,
+        )
+    ax.set_xlim(0, max_val * 1.18)
+
+    fig.tight_layout()
+    fig.savefig(output_path, facecolor="#FFFFFF")
+    plt.close(fig)
+    return output_path
+
+
+def generate_holding_allocation_chart(
+    items: list[HoldingAllocationItem], output_path: Path
+) -> Path:
+    """Render holding/share-name-wise asset allocation horizontal bar chart to PNG."""
+    if not items:
+        return _save_empty_chart(output_path, "No active investment holdings recorded yet.")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if len(items) > 10:
+        top_items = items[:9]
+        rest_total = sum(i.total_paise for i in items[9:])
+        rest_pct = sum(i.share_percent for i in items[9:])
+        display_entries = [(i.name, i.total_paise, i.share_percent) for i in top_items] + [
+            (f"Other ({len(items) - 9} holdings)", rest_total, rest_pct)
+        ]
+    else:
+        display_entries = [(i.name, i.total_paise, i.share_percent) for i in items]
+
+    def _short(name: str) -> str:
+        return name if len(name) <= 26 else name[:24] + "…"
+
+    labels = [_short(name) for name, _, _ in reversed(display_entries)]
+    values = [val / 100.0 for _, val, _ in reversed(display_entries)]
+    shares = [pct for _, _, pct in reversed(display_entries)]
+    colors = [CATEGORY_PALETTE[idx % len(CATEGORY_PALETTE)] for idx in range(len(labels))]
+
+    fig_height = max(3.4, min(6.2, 1.4 + 0.42 * len(labels)))
+    fig, ax = plt.subplots(figsize=(7.8, fig_height), dpi=150)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
+
+    bars = ax.barh(labels, values, color=colors, height=0.58)
+    ax.xaxis.set_major_formatter(FuncFormatter(_inr_axis_formatter))
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color(BORDER)
+    ax.spines["bottom"].set_color(BORDER)
+    ax.tick_params(colors=SLATE, labelsize=8.5)
+    ax.grid(axis="x", color=BORDER, linestyle="--", linewidth=0.7, alpha=0.8)
+    ax.set_axisbelow(True)
+    ax.set_title(
+        "Portfolio Allocation by Share / Holding Name",
+        fontsize=11,
+        fontweight="bold",
+        color=NAVY,
+        loc="left",
+        pad=10,
+    )
+
+    max_val = max(values) if values else 1
+    for bar, pct in zip(bars, shares):
+        ax.text(
+            bar.get_width() + (max_val * 0.015),
+            bar.get_y() + bar.get_height() / 2,
+            f"{pct}%",
             va="center",
             fontsize=8.5,
             color=SLATE,

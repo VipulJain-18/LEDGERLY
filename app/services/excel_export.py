@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -24,7 +25,7 @@ from app.services.classifier import (
     extract_ref_from_notes,
     infer_detailed_payment_mode,
 )
-from app.services.ledger import TransactionFilter, build_transaction_query
+from app.services.ledger import TransactionFilter, build_transaction_query, resolve_user_id
 
 INR_FORMAT = '\\₹#,##0.00;"-₹"#,##0.00;"-"'
 PCT_FORMAT = "0.0%"
@@ -85,18 +86,29 @@ def _style_banner(ws, cell_range: str, text: str, fill: PatternFill, font: Font,
 def export_ledger_workbook_bytes(
     session: Session,
     filters: TransactionFilter | None = None,
+    *,
+    user_id: int | None = None,
 ) -> bytes:
     """Generate a 3-sheet dynamically formula-linked Excel workbook (Summary, Base_Statement, Peer_&_Counterparty)."""
-    active_filters = filters or TransactionFilter()
+    owner_id = resolve_user_id(
+        session,
+        user_id if user_id is not None else (filters.user_id if filters else None),
+    )
+    active_filters = replace(filters or TransactionFilter(), user_id=owner_id)
 
     # Fetch transactions in chronological order for Base_Statement running balance
-    stmt, _ = build_transaction_query(active_filters)
+    stmt, _ = build_transaction_query(active_filters, user_id=owner_id)
     txns_desc = list(session.scalars(stmt).all())
     txns = list(reversed(txns_desc))
 
     # Determine opening balance for exported scope
     if active_filters.account_id:
-        acct = session.get(Account, active_filters.account_id)
+        acct = session.scalar(
+            select(Account).where(
+                Account.id == active_filters.account_id,
+                Account.user_id == owner_id,
+            )
+        )
         acct_title = acct.name if acct else "Selected Account"
         acct_inst = acct.institution if acct and acct.institution else "Ledgerly"
         opening_paise = acct.opening_balance_paise if acct else 0
@@ -105,7 +117,11 @@ def export_ledger_workbook_bytes(
     else:
         acct_title = "All Active Accounts"
         acct_inst = "Consolidated Ledger"
-        all_accts = list(session.scalars(select(Account).where(Account.is_active.is_(True))).all())
+        all_accts = list(
+            session.scalars(
+                select(Account).where(Account.user_id == owner_id, Account.is_active.is_(True))
+            ).all()
+        )
         opening_paise = sum(
             (-a.opening_balance_paise if a.is_liability else a.opening_balance_paise)
             for a in all_accts
@@ -116,14 +132,17 @@ def export_ledger_workbook_bytes(
         prior_filter = TransactionFilter(
             end_date=active_filters.start_date,
             account_id=active_filters.account_id,
+            user_id=owner_id,
         )
-        prior_stmt, _ = build_transaction_query(prior_filter)
+        prior_stmt, _ = build_transaction_query(prior_filter, user_id=owner_id)
         for ptxn in session.scalars(prior_stmt).all():
             if ptxn.transaction_date < active_filters.start_date:
                 inf, out = _txn_inflow_outflow_paise(ptxn, active_filters.account_id)
                 opening_paise += inf - out
 
-    category_rows, bridge_rows, peer_rows = compute_classification_report(session, active_filters)
+    category_rows, bridge_rows, peer_rows = compute_classification_report(
+        session, active_filters, user_id=owner_id
+    )
 
     wb = openpyxl.Workbook()
     ws_summary = wb.active

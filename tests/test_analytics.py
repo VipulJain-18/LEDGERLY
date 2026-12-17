@@ -8,6 +8,7 @@ from decimal import Decimal
 from app.services.analytics import (
     compute_asset_allocation,
     compute_expense_by_category,
+    compute_holding_allocation,
     compute_monthly_cashflow,
     compute_period_summary,
     compute_savings_rate,
@@ -15,6 +16,7 @@ from app.services.analytics import (
 from app.services.charts import (
     generate_cashflow_chart,
     generate_expense_breakdown_chart,
+    generate_holding_allocation_chart,
     generate_projection_chart,
 )
 from app.services.ledger import (
@@ -100,9 +102,20 @@ def test_analytics_excludes_transfers_and_investments(session, tmp_path):
         current_value_paise=400000,
         valuation_date=today_str,
     )
+    create_investment_asset(
+        session,
+        name="LG ELECTRONICS INDIA LTD",
+        asset_class="EQUITY",
+        current_value_paise=600000,
+        valuation_date=today_str,
+    )
     alloc = compute_asset_allocation(session)
-    assert alloc[0].asset_class == "GOLD"
-    assert alloc[0].share_percent == Decimal("100.0")
+    assert len(alloc) == 2
+
+    holding_alloc = compute_holding_allocation(session)
+    assert [h.name for h in holding_alloc] == ["LG ELECTRONICS INDIA LTD", "Gold ETF"]
+    assert holding_alloc[0].share_percent == Decimal("60.0")
+    assert holding_alloc[1].share_percent == Decimal("40.0")
 
     series = compute_monthly_cashflow(session, months=6)
     assert len(series) == 6
@@ -111,8 +124,10 @@ def test_analytics_excludes_transfers_and_investments(session, tmp_path):
     # Charts generate valid PNG files
     p1 = generate_cashflow_chart(series, tmp_path / "cashflow.png")
     p2 = generate_expense_breakdown_chart(breakdown, tmp_path / "expenses.png")
+    p3 = generate_holding_allocation_chart(holding_alloc, tmp_path / "alloc.png")
     assert p1.exists() and p1.stat().st_size > 0
     assert p2.exists() and p2.stat().st_size > 0
+    assert p3.exists() and p3.stat().st_size > 0
 
 
 def test_runway_and_projection_calculations(tmp_path):

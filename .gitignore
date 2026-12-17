@@ -6,6 +6,7 @@ env/
 # Environment variables & local secrets
 .env
 .env.local
+.env.example
 
 # Python caches
 __pycache__/

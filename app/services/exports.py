@@ -5,9 +5,11 @@ from __future__ import annotations
 import csv
 import io
 
+from dataclasses import replace
+
 from sqlalchemy.orm import Session
 
-from app.services.ledger import TransactionFilter, build_transaction_query
+from app.services.ledger import TransactionFilter, build_transaction_query, resolve_user_id
 from app.services.money import paise_to_rupees
 
 EXPORT_COLUMNS = [
@@ -28,10 +30,18 @@ EXPORT_COLUMNS = [
 
 
 def export_transactions_csv(
-    session: Session, filters: TransactionFilter | None = None
+    session: Session,
+    filters: TransactionFilter | None = None,
+    *,
+    user_id: int | None = None,
 ) -> str:
     """Serialize matching ledger transactions to UTF-8 CSV text."""
-    stmt, _ = build_transaction_query(filters or TransactionFilter())
+    owner_id = resolve_user_id(
+        session,
+        user_id if user_id is not None else (filters.user_id if filters else None),
+    )
+    scoped_filter = replace(filters or TransactionFilter(), user_id=owner_id)
+    stmt, _ = build_transaction_query(scoped_filter, user_id=owner_id)
     rows = session.scalars(stmt).all()
 
     buf = io.StringIO()

@@ -5,7 +5,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -47,6 +50,7 @@ class Config:
     MAX_CONTENT_LENGTH: int = 10 * 1024 * 1024
 
     # Paths
+    ENV_FILE_PATH: Path = BASE_DIR / ".env"
     SCHEMA_PATH: Path = BASE_DIR / "database" / "schema.sql"
     CHARTS_DIR: Path = BASE_DIR / "app" / "static" / "charts"
     INSTANCE_DIR: Path = BASE_DIR / "instance"
@@ -58,4 +62,6 @@ class TestConfig(Config):
     TESTING: bool = True
     WTF_CSRF_ENABLED: bool = False
     SECRET_KEY: str = "test-secret-key"
+    ADMIN_USER_ID: str = "Admin"
+    ADMIN_PASSWORD: str = "Admin"
     SQLALCHEMY_DATABASE_URI: str = "sqlite:///:memory:"

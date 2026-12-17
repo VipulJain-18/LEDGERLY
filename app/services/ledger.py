@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from flask import g, has_request_context
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,6 +23,7 @@ from app.models import (
     InvestmentAsset,
     InvestmentTransaction,
     Transaction,
+    User,
     ValuationSnapshot,
 )
 from app.services.money import parse_decimal_units
@@ -29,6 +31,22 @@ from app.services.money import parse_decimal_units
 
 class ValidationError(ValueError):
     """Raised when domain validation fails for a ledger operation."""
+
+
+def resolve_user_id(session: Session, user_id: int | None = None) -> int:
+    """Resolve explicit user_id, active Flask request user, or fallback default user."""
+    if user_id is not None:
+        return int(user_id)
+    if has_request_context():
+        current = getattr(g, "current_user", None)
+        if current is not None:
+            return int(current.id)
+    fallback = session.scalar(
+        select(User.id).order_by(User.is_admin.desc(), User.id.asc()).limit(1)
+    )
+    if fallback is None:
+        raise ValidationError("No user account exists in the database.")
+    return int(fallback)
 
 
 def validate_iso_date(value: str, field_name: str = "Date") -> str:
@@ -54,8 +72,10 @@ def create_account(
     account_number_last4: str | None = None,
     notes: str | None = None,
     is_active: bool = True,
+    user_id: int | None = None,
 ) -> Account:
     """Create a validated INR account."""
+    owner_id = resolve_user_id(session, user_id)
     clean_name = (name or "").strip()
     if not clean_name:
         raise ValidationError("Account name is required.")
@@ -68,12 +88,16 @@ def create_account(
         raise ValidationError("Account last 4 digits must be exactly 4 numeric digits.")
 
     existing = session.scalar(
-        select(Account).where(func.lower(Account.name) == clean_name.lower())
+        select(Account).where(
+            Account.user_id == owner_id,
+            func.lower(Account.name) == clean_name.lower(),
+        )
     )
     if existing is not None:
         raise ValidationError(f"An account named '{clean_name}' already exists.")
 
     account = Account(
+        user_id=owner_id,
         name=clean_name,
         account_type=account_type,
         institution=(institution or "").strip() or None,
@@ -101,9 +125,13 @@ def update_account(
     account_number_last4: str | None = None,
     notes: str | None = None,
     is_active: bool = True,
+    user_id: int | None = None,
 ) -> Account:
     """Update an existing account after domain validation."""
-    account = session.get(Account, account_id)
+    owner_id = resolve_user_id(session, user_id)
+    account = session.scalar(
+        select(Account).where(Account.id == account_id, Account.user_id == owner_id)
+    )
     if account is None:
         raise ValidationError("Account not found.")
 
@@ -120,6 +148,7 @@ def update_account(
 
     duplicate = session.scalar(
         select(Account).where(
+            Account.user_id == owner_id,
             func.lower(Account.name) == clean_name.lower(),
             Account.id != account_id,
         )
@@ -146,8 +175,10 @@ def create_category(
     category_type: str,
     parent_id: int | None = None,
     is_active: bool = True,
+    user_id: int | None = None,
 ) -> Category:
     """Create a validated income or expense category."""
+    owner_id = resolve_user_id(session, user_id)
     clean_name = (name or "").strip()
     if not clean_name:
         raise ValidationError("Category name is required.")
@@ -155,7 +186,9 @@ def create_category(
         raise ValidationError("Category type must be INCOME or EXPENSE.")
 
     if parent_id is not None:
-        parent = session.get(Category, parent_id)
+        parent = session.scalar(
+            select(Category).where(Category.id == parent_id, Category.user_id == owner_id)
+        )
         if parent is None:
             raise ValidationError("Parent category not found.")
         if parent.category_type != category_type:
@@ -163,6 +196,7 @@ def create_category(
 
     dup = session.scalar(
         select(Category).where(
+            Category.user_id == owner_id,
             func.lower(Category.name) == clean_name.lower(),
             Category.category_type == category_type,
             func.coalesce(Category.parent_id, 0) == (parent_id or 0),
@@ -172,6 +206,7 @@ def create_category(
         raise ValidationError(f"Category '{clean_name}' already exists at this level.")
 
     category = Category(
+        user_id=owner_id,
         name=clean_name,
         category_type=category_type,
         parent_id=parent_id,
@@ -189,9 +224,13 @@ def update_category(
     name: str,
     parent_id: int | None = None,
     is_active: bool = True,
+    user_id: int | None = None,
 ) -> Category:
     """Update an existing category, preventing cycles in parent hierarchy."""
-    category = session.get(Category, category_id)
+    owner_id = resolve_user_id(session, user_id)
+    category = session.scalar(
+        select(Category).where(Category.id == category_id, Category.user_id == owner_id)
+    )
     if category is None:
         raise ValidationError("Category not found.")
 
@@ -202,7 +241,9 @@ def update_category(
     if parent_id is not None:
         if parent_id == category_id:
             raise ValidationError("A category cannot be its own parent.")
-        parent = session.get(Category, parent_id)
+        parent = session.scalar(
+            select(Category).where(Category.id == parent_id, Category.user_id == owner_id)
+        )
         if parent is None:
             raise ValidationError("Parent category not found.")
         if parent.category_type != category.category_type:
@@ -216,6 +257,7 @@ def update_category(
 
     dup = session.scalar(
         select(Category).where(
+            Category.user_id == owner_id,
             func.lower(Category.name) == clean_name.lower(),
             Category.category_type == category.category_type,
             func.coalesce(Category.parent_id, 0) == (parent_id or 0),
@@ -267,6 +309,7 @@ def _apply_investment_asset_delta(
 def _validate_transaction_inputs(
     session: Session,
     *,
+    user_id: int,
     transaction_date: str,
     transaction_type: str,
     amount_paise: int,
@@ -284,7 +327,9 @@ def _validate_transaction_inputs(
     if payment_mode not in PAYMENT_MODES:
         raise ValidationError("Invalid payment mode.")
 
-    source_acct = session.get(Account, account_id)
+    source_acct = session.scalar(
+        select(Account).where(Account.id == account_id, Account.user_id == user_id)
+    )
     if source_acct is None:
         raise ValidationError("Selected account does not exist.")
 
@@ -296,7 +341,11 @@ def _validate_transaction_inputs(
             raise ValidationError("Transfers require a destination account.")
         if destination_account_id == account_id:
             raise ValidationError("Source and destination accounts must be different.")
-        dest_acct = session.get(Account, destination_account_id)
+        dest_acct = session.scalar(
+            select(Account).where(
+                Account.id == destination_account_id, Account.user_id == user_id
+            )
+        )
         if dest_acct is None:
             raise ValidationError("Destination account does not exist.")
         norm_dest_id = destination_account_id
@@ -306,7 +355,11 @@ def _validate_transaction_inputs(
             raise ValidationError("Destination account is only allowed for transfers.")
         if transaction_type in ("INCOME", "EXPENSE"):
             if norm_cat_id is not None:
-                category = session.get(Category, norm_cat_id)
+                category = session.scalar(
+                    select(Category).where(
+                        Category.id == norm_cat_id, Category.user_id == user_id
+                    )
+                )
                 if category is None:
                     raise ValidationError("Selected category does not exist.")
                 if category.category_type != transaction_type:
@@ -342,10 +395,13 @@ def create_transaction(
     investment_units: str = "0",
     investment_unit_price_paise: int = 0,
     investment_charges_paise: int = 0,
+    user_id: int | None = None,
 ) -> Transaction:
     """Create a validated ledger transaction and optional linked investment detail."""
+    owner_id = resolve_user_id(session, user_id)
     iso_date, norm_dest_id, norm_cat_id = _validate_transaction_inputs(
         session,
+        user_id=owner_id,
         transaction_date=transaction_date,
         transaction_type=transaction_type,
         amount_paise=amount_paise,
@@ -356,6 +412,7 @@ def create_transaction(
     )
 
     txn = Transaction(
+        user_id=owner_id,
         transaction_date=iso_date,
         transaction_type=transaction_type,
         amount_paise=int(amount_paise),
@@ -376,7 +433,12 @@ def create_transaction(
     if transaction_type == "INVESTMENT" and investment_asset_id is not None:
         if investment_activity_type not in INVESTMENT_ACTIVITY_TYPES:
             raise ValidationError("Invalid investment activity type.")
-        asset = session.get(InvestmentAsset, investment_asset_id)
+        asset = session.scalar(
+            select(InvestmentAsset).where(
+                InvestmentAsset.id == investment_asset_id,
+                InvestmentAsset.user_id == owner_id,
+            )
+        )
         if asset is None:
             raise ValidationError("Selected investment asset does not exist.")
         norm_units = parse_decimal_units(investment_units or "0", allow_zero=True)
@@ -417,14 +479,21 @@ def update_transaction(
     investment_units: str = "0",
     investment_unit_price_paise: int = 0,
     investment_charges_paise: int = 0,
+    user_id: int | None = None,
 ) -> Transaction:
     """Update an existing transaction and synchronize any linked investment record."""
-    txn = session.get(Transaction, transaction_id)
+    owner_id = resolve_user_id(session, user_id)
+    txn = session.scalar(
+        select(Transaction).where(
+            Transaction.id == transaction_id, Transaction.user_id == owner_id
+        )
+    )
     if txn is None:
         raise ValidationError("Transaction not found.")
 
     iso_date, norm_dest_id, norm_cat_id = _validate_transaction_inputs(
         session,
+        user_id=owner_id,
         transaction_date=transaction_date,
         transaction_type=transaction_type,
         amount_paise=amount_paise,
@@ -462,7 +531,12 @@ def update_transaction(
     if transaction_type == "INVESTMENT" and investment_asset_id is not None:
         if investment_activity_type not in INVESTMENT_ACTIVITY_TYPES:
             raise ValidationError("Invalid investment activity type.")
-        asset = session.get(InvestmentAsset, investment_asset_id)
+        asset = session.scalar(
+            select(InvestmentAsset).where(
+                InvestmentAsset.id == investment_asset_id,
+                InvestmentAsset.user_id == owner_id,
+            )
+        )
         if asset is None:
             raise ValidationError("Selected investment asset does not exist.")
         norm_units = parse_decimal_units(investment_units or "0", allow_zero=True)
@@ -484,9 +558,16 @@ def update_transaction(
     return txn
 
 
-def delete_transaction(session: Session, transaction_id: int) -> None:
+def delete_transaction(
+    session: Session, transaction_id: int, *, user_id: int | None = None
+) -> None:
     """Delete a transaction (only called after explicit user confirmation)."""
-    txn = session.get(Transaction, transaction_id)
+    owner_id = resolve_user_id(session, user_id)
+    txn = session.scalar(
+        select(Transaction).where(
+            Transaction.id == transaction_id, Transaction.user_id == owner_id
+        )
+    )
     if txn is None:
         raise ValidationError("Transaction not found.")
     if txn.investment_detail is not None:
@@ -513,6 +594,7 @@ class TransactionFilter:
     category_id: int | None = None
     payment_mode: str | None = None
     search: str | None = None
+    user_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -526,9 +608,16 @@ class PaginatedTransactions:
     total_pages: int
 
 
-def build_transaction_query(filters: TransactionFilter):
+def build_transaction_query(filters: TransactionFilter, user_id: int | None = None):
     """Build a filtered SQLAlchemy Select statement for transactions."""
     conditions = []
+    effective_user_id = filters.user_id if filters.user_id is not None else user_id
+    if effective_user_id is None and has_request_context():
+        current = getattr(g, "current_user", None)
+        if current is not None:
+            effective_user_id = int(current.id)
+    if effective_user_id is not None:
+        conditions.append(Transaction.user_id == int(effective_user_id))
     if filters.start_date:
         conditions.append(Transaction.transaction_date >= filters.start_date)
     if filters.end_date:
@@ -579,9 +668,11 @@ def list_transactions(
     *,
     page: int = 1,
     per_page: int = 25,
+    user_id: int | None = None,
 ) -> PaginatedTransactions:
     """Return filtered and paginated transactions."""
-    stmt, conditions = build_transaction_query(filters)
+    owner_id = resolve_user_id(session, user_id if user_id is not None else filters.user_id)
+    stmt, conditions = build_transaction_query(filters, user_id=owner_id)
 
     count_stmt = select(func.count(Transaction.id))
     if conditions:
@@ -620,8 +711,10 @@ def create_investment_asset(
     maturity_date: str | None = None,
     notes: str | None = None,
     is_active: bool = True,
+    user_id: int | None = None,
 ) -> InvestmentAsset:
     """Create a tracked investment holding and optional initial valuation snapshot."""
+    owner_id = resolve_user_id(session, user_id)
     clean_name = (name or "").strip()
     if not clean_name:
         raise ValidationError("Investment asset name is required.")
@@ -629,7 +722,12 @@ def create_investment_asset(
         raise ValidationError("Invalid asset class.")
 
     if investment_account_id is not None:
-        if session.get(Account, investment_account_id) is None:
+        acct = session.scalar(
+            select(Account).where(
+                Account.id == investment_account_id, Account.user_id == owner_id
+            )
+        )
+        if acct is None:
             raise ValidationError("Linked investment account does not exist.")
 
     norm_units = parse_decimal_units(units or "0", allow_zero=True)
@@ -640,6 +738,7 @@ def create_investment_asset(
         raise ValidationError("Cost and value cannot be negative.")
 
     asset = InvestmentAsset(
+        user_id=owner_id,
         name=clean_name,
         asset_class=asset_class,
         symbol_or_identifier=(symbol_or_identifier or "").strip() or None,
@@ -685,9 +784,15 @@ def update_investment_asset(
     maturity_date: str | None = None,
     notes: str | None = None,
     is_active: bool = True,
+    user_id: int | None = None,
 ) -> InvestmentAsset:
     """Update an existing investment asset."""
-    asset = session.get(InvestmentAsset, asset_id)
+    owner_id = resolve_user_id(session, user_id)
+    asset = session.scalar(
+        select(InvestmentAsset).where(
+            InvestmentAsset.id == asset_id, InvestmentAsset.user_id == owner_id
+        )
+    )
     if asset is None:
         raise ValidationError("Investment asset not found.")
 
@@ -697,8 +802,14 @@ def update_investment_asset(
     if asset_class not in ASSET_CLASSES:
         raise ValidationError("Invalid asset class.")
 
-    if investment_account_id is not None and session.get(Account, investment_account_id) is None:
-        raise ValidationError("Linked investment account does not exist.")
+    if investment_account_id is not None:
+        acct = session.scalar(
+            select(Account).where(
+                Account.id == investment_account_id, Account.user_id == owner_id
+            )
+        )
+        if acct is None:
+            raise ValidationError("Linked investment account does not exist.")
 
     norm_units = parse_decimal_units(units or "0", allow_zero=True)
     val_date = validate_iso_date(valuation_date, "Valuation date") if valuation_date else None
@@ -731,9 +842,16 @@ def record_valuation_snapshot(
     units: str | None = None,
     source: str | None = None,
     notes: str | None = None,
+    user_id: int | None = None,
 ) -> ValuationSnapshot:
     """Insert or update a valuation snapshot and refresh asset current value if latest."""
-    asset = session.get(InvestmentAsset, investment_asset_id)
+    owner_id = resolve_user_id(session, user_id)
+    asset = session.scalar(
+        select(InvestmentAsset).where(
+            InvestmentAsset.id == investment_asset_id,
+            InvestmentAsset.user_id == owner_id,
+        )
+    )
     if asset is None:
         raise ValidationError("Investment asset not found.")
     iso_date = validate_iso_date(valuation_date, "Valuation date")
@@ -775,17 +893,23 @@ def record_valuation_snapshot(
     return snapshot
 
 
-def get_app_setting(session: Session, key: str, default: str = "") -> str:
-    """Fetch a configuration setting value from app_settings."""
-    setting = session.get(AppSetting, key)
+def get_app_setting(
+    session: Session, key: str, default: str = "", *, user_id: int | None = None
+) -> str:
+    """Fetch a per-user configuration setting value from app_settings."""
+    owner_id = resolve_user_id(session, user_id)
+    setting = session.get(AppSetting, (owner_id, key))
     return setting.setting_value if setting is not None else default
 
 
-def set_app_setting(session: Session, key: str, value: str) -> None:
-    """Insert or update a configuration setting value in app_settings."""
-    setting = session.get(AppSetting, key)
+def set_app_setting(
+    session: Session, key: str, value: str, *, user_id: int | None = None
+) -> None:
+    """Insert or update a per-user configuration setting value in app_settings."""
+    owner_id = resolve_user_id(session, user_id)
+    setting = session.get(AppSetting, (owner_id, key))
     if setting is None:
-        session.add(AppSetting(setting_key=key, setting_value=value))
+        session.add(AppSetting(user_id=owner_id, setting_key=key, setting_value=value))
     else:
         setting.setting_value = value
     session.flush()

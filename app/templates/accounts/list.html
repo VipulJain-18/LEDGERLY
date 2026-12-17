@@ -42,6 +42,7 @@
               <th>Account Name</th>
               <th>Type</th>
               <th>Institution</th>
+              <th>Data Updated Till</th>
               <th class="text-right">Opening Balance</th>
               <th class="text-right">Current Balance</th>
               <th>Status</th>
@@ -59,6 +60,13 @@
                 </td>
                 <td><span class="badge badge-muted">{{ row.account.type_label }}</span></td>
                 <td>{{ row.account.institution or "—" }}</td>
+                <td class="tabular-nums small">
+                  {% if row.last_transaction_date %}
+                    <strong>{{ row.last_transaction_date | short_date }}</strong>
+                  {% else %}
+                    <span class="text-muted">Opening {{ row.account.opening_balance_date | short_date }}</span>
+                  {% endif %}
+                </td>
                 <td class="text-right tabular-nums">{{ row.opening_balance_paise | inr }}</td>
                 <td class="text-right tabular-nums">
                   {% if row.account.is_liability %}

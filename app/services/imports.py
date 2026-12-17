@@ -27,9 +27,11 @@ from app.models import (
 )
 from app.services.classifier import classify_transaction_text, load_custom_rules
 from app.services.ledger import (
+    ValidationError,
     create_account,
     create_category,
     create_transaction,
+    resolve_user_id,
     validate_iso_date,
 )
 from app.services.money import rupees_to_paise
@@ -178,6 +180,7 @@ class ImportPreview:
     error_count: int
     pending_account_name: str = ""
     pending_account_type: str = "SAVINGS"
+    user_id: int | None = None
 
 
 def compute_import_fingerprint(
@@ -387,8 +390,10 @@ def build_import_preview(
     auto_create_categories: bool = True,
     auto_classify: bool = True,
     account_holder_hint: str = "",
+    user_id: int | None = None,
 ) -> ImportPreview:
     """Parse CSV/XLSX bytes, validate rows, and flag existing or in-file duplicates."""
+    owner_id = resolve_user_id(session, user_id)
     lower_name = (filename or "").lower()
     if lower_name.endswith(".csv"):
         file_format = "CSV"
@@ -402,9 +407,18 @@ def build_import_preview(
         raise ValueError("Uploaded file contains no transaction rows.")
 
     accounts_by_name = {
-        a.name.strip().lower(): a for a in session.scalars(select(Account)).all()
+        a.name.strip().lower(): a
+        for a in session.scalars(select(Account).where(Account.user_id == owner_id)).all()
     }
-    default_account = session.get(Account, default_account_id) if default_account_id else None
+    default_account = (
+        session.scalar(
+            select(Account).where(
+                Account.id == default_account_id, Account.user_id == owner_id
+            )
+        )
+        if default_account_id
+        else None
+    )
     clean_new_acct = (new_account_name or "").strip()
     pending_account_name = ""
 
@@ -423,7 +437,7 @@ def build_import_preview(
         raise ValueError(
             "This file does not contain an Account column. Select a Default Account or enter a New Account Name."
         )
-    categories = list(session.scalars(select(Category)).all())
+    categories = list(session.scalars(select(Category).where(Category.user_id == owner_id)).all())
     categories_by_key = {
         (c.category_type, c.name.strip().lower()): c for c in categories
     }
@@ -431,11 +445,12 @@ def build_import_preview(
     existing_fingerprints = set(
         session.scalars(
             select(Transaction.import_fingerprint).where(
-                Transaction.import_fingerprint.is_not(None)
+                Transaction.user_id == owner_id,
+                Transaction.import_fingerprint.is_not(None),
             )
         ).all()
     )
-    custom_rules = load_custom_rules(session) if auto_classify else []
+    custom_rules = load_custom_rules(session, user_id=owner_id) if auto_classify else []
     seen_in_file: set[str] = set()
 
     preview_rows: list[PreviewRow] = []
@@ -646,6 +661,7 @@ def build_import_preview(
         error_count=sum(1 for r in preview_rows if r.status == "ERROR"),
         pending_account_name=pending_account_name,
         pending_account_type=new_account_type,
+        user_id=owner_id,
     )
 
 
@@ -663,6 +679,7 @@ def save_preview_to_disk(preview: ImportPreview, preview_dir: Path) -> Path:
         "error_count": preview.error_count,
         "pending_account_name": preview.pending_account_name,
         "pending_account_type": preview.pending_account_type,
+        "user_id": preview.user_id,
         "rows": [asdict(r) for r in preview.rows],
     }
     target.write_text(json.dumps(payload), encoding="utf-8")
@@ -690,6 +707,7 @@ def load_preview_from_disk(token: str, preview_dir: Path) -> ImportPreview | Non
         error_count=int(data["error_count"]),
         pending_account_name=str(data.get("pending_account_name", "")),
         pending_account_type=str(data.get("pending_account_type", "SAVINGS")),
+        user_id=data.get("user_id"),
     )
 
 
@@ -697,9 +715,16 @@ def commit_import_preview(
     session: Session,
     preview: ImportPreview,
     selected_row_numbers: set[int],
+    *,
+    user_id: int | None = None,
 ) -> ImportBatch:
     """Commit approved preview rows atomically and write an ImportBatch audit record."""
+    owner_id = resolve_user_id(session, user_id if user_id is not None else preview.user_id)
+    if preview.user_id is not None and preview.user_id != owner_id:
+        raise ValidationError("Import preview does not belong to the active user.")
+
     batch = ImportBatch(
+        user_id=owner_id,
         source_filename=preview.filename,
         source_format=preview.file_format,
         rows_seen=len(preview.rows),
@@ -711,13 +736,16 @@ def commit_import_preview(
 
     categories_by_key = {
         (c.category_type, c.name.strip().lower()): c
-        for c in session.scalars(select(Category)).all()
+        for c in session.scalars(select(Category).where(Category.user_id == owner_id)).all()
     }
 
     pending_account: Account | None = None
     if preview.pending_account_name:
         existing_acct = session.scalar(
-            select(Account).where(Account.name.ilike(preview.pending_account_name))
+            select(Account).where(
+                Account.user_id == owner_id,
+                Account.name.ilike(preview.pending_account_name),
+            )
         )
         if existing_acct is not None:
             pending_account = existing_acct
@@ -734,6 +762,7 @@ def commit_import_preview(
                 account_type=preview.pending_account_type or "SAVINGS",
                 opening_balance_paise=0,
                 opening_balance_date=open_date,
+                user_id=owner_id,
             )
 
     imported = 0
@@ -761,6 +790,7 @@ def commit_import_preview(
                     session,
                     name=row.category_name,
                     category_type=row.transaction_type,
+                    user_id=owner_id,
                 )
                 categories_by_key[key] = existing_cat
             cat_id = existing_cat.id
@@ -784,6 +814,7 @@ def commit_import_preview(
             notes=row.notes,
             import_batch_id=batch.id,
             import_fingerprint=fp,
+            user_id=owner_id,
         )
         imported += 1
 

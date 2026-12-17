@@ -9,6 +9,12 @@
 {% endblock %}
 
 {% block content %}
+  {% if data_freshness and data_freshness.latest_valuation_date %}
+    <div class="alert alert-info">
+      <strong>Holdings Status:</strong> Existing investment holdings are currently valued till <strong>{{ data_freshness.latest_valuation_date | short_date }}</strong>.
+    </div>
+  {% endif %}
+
   <div class="card">
     <div class="card-header">
       <h2 class="card-title">Step 1: Upload Groww Holdings Statement (.xlsx or .csv)</h2>

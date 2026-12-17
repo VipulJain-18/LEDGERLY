@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import and_, select
@@ -16,6 +16,7 @@ from app.services.ledger import (
     build_transaction_query,
     create_category,
     get_app_setting,
+    resolve_user_id,
     set_app_setting,
 )
 
@@ -314,9 +315,9 @@ def extract_ref_from_notes(notes: str | None) -> str:
     return notes.strip()
 
 
-def load_custom_rules(session: Session) -> list[CustomRule]:
+def load_custom_rules(session: Session, *, user_id: int | None = None) -> list[CustomRule]:
     """Load user-configured classification rules from app_settings."""
-    raw = get_app_setting(session, "custom_classification_rules", "[]")
+    raw = get_app_setting(session, "custom_classification_rules", "[]", user_id=user_id)
     try:
         items = json.loads(raw)
         return [
@@ -333,7 +334,9 @@ def load_custom_rules(session: Session) -> list[CustomRule]:
         return []
 
 
-def save_custom_rules(session: Session, rules: list[CustomRule]) -> None:
+def save_custom_rules(
+    session: Session, rules: list[CustomRule], *, user_id: int | None = None
+) -> None:
     """Persist user-configured classification rules in app_settings."""
     payload = [
         {
@@ -344,7 +347,7 @@ def save_custom_rules(session: Session, rules: list[CustomRule]) -> None:
         }
         for r in rules
     ]
-    set_app_setting(session, "custom_classification_rules", json.dumps(payload))
+    set_app_setting(session, "custom_classification_rules", json.dumps(payload), user_id=user_id)
 
 
 def infer_detailed_payment_mode(description: str | None, stored_mode: str) -> str:
@@ -503,13 +506,18 @@ def auto_classify_transactions(
     *,
     overwrite_existing: bool = False,
     account_holder_hint: str = "",
+    user_id: int | None = None,
 ) -> int:
     """Classify uncategorized (or all) INCOME/EXPENSE transactions using classification rules."""
-    custom_rules = load_custom_rules(session)
+    owner_id = resolve_user_id(session, user_id)
+    custom_rules = load_custom_rules(session, user_id=owner_id)
     stmt = (
         select(Transaction)
         .options(joinedload(Transaction.account), joinedload(Transaction.category))
-        .where(Transaction.transaction_type.in_(("INCOME", "EXPENSE")))
+        .where(
+            Transaction.user_id == owner_id,
+            Transaction.transaction_type.in_(("INCOME", "EXPENSE")),
+        )
     )
     if not overwrite_existing:
         stmt = stmt.where(Transaction.category_id.is_(None))
@@ -520,7 +528,7 @@ def auto_classify_transactions(
 
     categories_by_key = {
         (c.category_type, c.name.strip().lower()): c
-        for c in session.scalars(select(Category)).all()
+        for c in session.scalars(select(Category).where(Category.user_id == owner_id)).all()
     }
 
     updated_count = 0
@@ -543,6 +551,7 @@ def auto_classify_transactions(
                 session,
                 name=res.category_name,
                 category_type=txn.transaction_type,
+                user_id=owner_id,
             )
             categories_by_key[key] = cat_obj
 
@@ -595,12 +604,18 @@ def _effective_category_name(txn: Transaction) -> str:
 def compute_classification_report(
     session: Session,
     filters: TransactionFilter | None = None,
+    *,
+    user_id: int | None = None,
 ) -> tuple[list[CategoryClassificationRow], list[AccountingBridgeRow], list[PeerCounterpartyRow]]:
     """Compute category classification table, personal accounting bridge, and peer/counterparty ledger."""
-    active_filters = filters or TransactionFilter()
-    stmt, _ = build_transaction_query(active_filters)
+    owner_id = resolve_user_id(
+        session,
+        user_id if user_id is not None else (filters.user_id if filters else None),
+    )
+    active_filters = replace(filters or TransactionFilter(), user_id=owner_id)
+    stmt, _ = build_transaction_query(active_filters, user_id=owner_id)
     txns = list(session.scalars(stmt).all())
-    custom_rules = load_custom_rules(session)
+    custom_rules = load_custom_rules(session, user_id=owner_id)
 
     # 1. Category classification aggregation
     cat_buckets: dict[str, dict[str, int]] = {}

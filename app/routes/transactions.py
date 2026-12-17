@@ -20,7 +20,7 @@ from app.models import (
     InvestmentTransaction,
     Transaction,
 )
-from app.services.auth import login_required
+from app.services.auth import get_current_user, login_required
 from app.services.ledger import (
     TransactionFilter,
     ValidationError,
@@ -39,7 +39,7 @@ def _parse_int_arg(raw: str | None) -> int | None:
     return int(cleaned) if cleaned.isdigit() else None
 
 
-def extract_transaction_filter() -> TransactionFilter:
+def extract_transaction_filter(user_id: int | None = None) -> TransactionFilter:
     """Extract normalized TransactionFilter from GET query parameters."""
     return TransactionFilter(
         start_date=request.args.get("start_date", "").strip() or None,
@@ -49,27 +49,30 @@ def extract_transaction_filter() -> TransactionFilter:
         category_id=_parse_int_arg(request.args.get("category_id")),
         payment_mode=request.args.get("payment_mode", "").strip() or None,
         search=request.args.get("search", "").strip() or None,
+        user_id=user_id,
     )
 
 
-def _load_form_lookups(session):
+def _load_form_lookups(session, user_id: int):
     accounts = list(
         session.scalars(
-            select(Account).order_by(Account.is_active.desc(), Account.name)
+            select(Account)
+            .where(Account.user_id == user_id)
+            .order_by(Account.is_active.desc(), Account.name)
         ).all()
     )
     categories = list(
         session.scalars(
             select(Category)
             .options(joinedload(Category.parent))
-            .where(Category.is_active.is_(True))
+            .where(Category.user_id == user_id, Category.is_active.is_(True))
             .order_by(Category.category_type, Category.name)
         ).all()
     )
     assets = list(
         session.scalars(
             select(InvestmentAsset)
-            .where(InvestmentAsset.is_active.is_(True))
+            .where(InvestmentAsset.user_id == user_id, InvestmentAsset.is_active.is_(True))
             .order_by(InvestmentAsset.name)
         ).all()
     )
@@ -81,10 +84,11 @@ def _load_form_lookups(session):
 def list_view():
     """Render filtered and paginated ledger transactions."""
     session = db_session()
-    filters = extract_transaction_filter()
+    uid = get_current_user().id  # type: ignore[union-attr]
+    filters = extract_transaction_filter(user_id=uid)
     page = _parse_int_arg(request.args.get("page")) or 1
-    result = list_transactions(session, filters, page=page, per_page=25)
-    accounts, categories, _ = _load_form_lookups(session)
+    result = list_transactions(session, filters, page=page, per_page=25, user_id=uid)
+    accounts, categories, _ = _load_form_lookups(session, uid)
 
     return render_template(
         "transactions/list.html",
@@ -130,7 +134,8 @@ def _parse_transaction_form(form) -> dict:
 def new_transaction():
     """Create a new transaction."""
     session = db_session()
-    accounts, categories, assets = _load_form_lookups(session)
+    uid = get_current_user().id  # type: ignore[union-attr]
+    accounts, categories, assets = _load_form_lookups(session, uid)
     error: str | None = None
 
     form_data = {
@@ -176,7 +181,7 @@ def new_transaction():
             if parsed["account_id"] is None:
                 raise ValidationError("Please select an account.")
             with transaction_scope() as tx_session:
-                create_transaction(tx_session, **parsed)
+                create_transaction(tx_session, user_id=uid, **parsed)
             flash("Transaction recorded.", "success")
             return redirect(url_for("transactions.list_view"))
         except (ValueError, ValidationError) as exc:
@@ -203,17 +208,18 @@ def new_transaction():
 def edit_transaction(txn_id: int):
     """Edit an existing transaction."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     txn = session.scalar(
         select(Transaction)
         .options(
             joinedload(Transaction.investment_detail),
         )
-        .where(Transaction.id == txn_id)
+        .where(Transaction.id == txn_id, Transaction.user_id == uid)
     )
     if txn is None:
         abort(404)
 
-    accounts, categories, assets = _load_form_lookups(session)
+    accounts, categories, assets = _load_form_lookups(session, uid)
     error: str | None = None
     inv = txn.investment_detail
 
@@ -260,7 +266,7 @@ def edit_transaction(txn_id: int):
             if parsed["account_id"] is None:
                 raise ValidationError("Please select an account.")
             with transaction_scope() as tx_session:
-                update_transaction(tx_session, txn_id, **parsed)
+                update_transaction(tx_session, txn_id, user_id=uid, **parsed)
             flash("Transaction updated.", "success")
             return redirect(url_for("transactions.list_view"))
         except (ValueError, ValidationError) as exc:
@@ -287,6 +293,7 @@ def edit_transaction(txn_id: int):
 def delete_transaction_view(txn_id: int):
     """Require explicit confirmation before deleting a transaction (no-JS flow)."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     txn = session.scalar(
         select(Transaction)
         .options(
@@ -294,14 +301,14 @@ def delete_transaction_view(txn_id: int):
             joinedload(Transaction.destination_account),
             joinedload(Transaction.category),
         )
-        .where(Transaction.id == txn_id)
+        .where(Transaction.id == txn_id, Transaction.user_id == uid)
     )
     if txn is None:
         abort(404)
 
     if request.method == "POST":
         with transaction_scope() as tx_session:
-            delete_transaction(tx_session, txn_id)
+            delete_transaction(tx_session, txn_id, user_id=uid)
         flash("Transaction deleted.", "info")
         return redirect(url_for("transactions.list_view"))
 

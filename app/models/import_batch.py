@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, Integer, Text, func
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import Base
@@ -25,6 +25,11 @@ class ImportBatch(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", onupdate="CASCADE", ondelete="CASCADE"),
+        nullable=False,
+    )
     source_filename: Mapped[str] = mapped_column(Text, nullable=False)
     source_format: Mapped[str] = mapped_column(Text, nullable=False)
     rows_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -38,6 +43,7 @@ class ImportBatch(Base):
     )
     completed_at: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    user = relationship("User", back_populates="import_batches")
     transactions = relationship("Transaction", back_populates="import_batch")
 
     def __repr__(self) -> str:

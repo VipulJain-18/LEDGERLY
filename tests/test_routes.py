@@ -161,15 +161,97 @@ def test_categories_investments_imports_exports_and_dashboard_routes(auth_client
     assert b"April Pay" in export_resp.data
     assert b"VPS Bill" in export_resp.data
 
-    # Dashboard + Projections + Charts
-    dash_resp = auth_client.get("/dashboard?period=all_time&proj_months=24&proj_return=10")
+    # Dashboard + Charts
+    dash_resp = auth_client.get("/dashboard?period=all_time")
     assert dash_resp.status_code == 200
-    assert b"Estimated Corpus Growth" in dash_resp.data or b"Projected Future Corpus" in dash_resp.data
+    assert b"Financial Overview" in dash_resp.data
+    assert b"Runway &amp; Future Corpus Projection" not in dash_resp.data
+    assert b"Ledger data updated till" in dash_resp.data
+    assert b"13 Apr 2026" in dash_resp.data
+    assert b"15 Apr 2026" in dash_resp.data
 
-    for chart_name in ("cashflow", "expenses", "allocation", "projection"):
+    imports_resp = auth_client.get("/imports")
+    assert imports_resp.status_code == 200
+    assert b"april.csv" in imports_resp.data
+    assert b"13 Apr 2026" in imports_resp.data
+
+    accts_resp = auth_client.get("/accounts")
+    assert accts_resp.status_code == 200
+    assert b"Data Updated Till" in accts_resp.data
+
+    for chart_name in ("cashflow", "expenses", "allocation"):
         c_resp = auth_client.get(f"/dashboard/charts/{chart_name}.png")
         assert c_resp.status_code == 200
         assert c_resp.data[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_reset_admin_credentials_flow(app, auth_client, monkeypatch):
+    # Protect host os.environ from leaking between tests
+    monkeypatch.setenv("ADMIN_USER_ID", "Admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "Admin")
+    monkeypatch.setenv("SECRET_KEY", "test-secret-key")
+
+    page = auth_client.get("/account/credentials")
+    assert page.status_code == 200
+    assert b"Reset User ID &amp; Password" in page.data
+
+    # Wrong current password rejected
+    bad_cur = auth_client.post(
+        "/account/credentials",
+        data={
+            "current_password": "wrong",
+            "new_user_id": "VipulAdmin",
+            "new_password": "NewStrongPass99",
+            "confirm_password": "NewStrongPass99",
+        },
+    )
+    assert bad_cur.status_code == 200
+    assert b"Current password is incorrect" in bad_cur.data
+
+    # Mismatched confirmation rejected
+    bad_match = auth_client.post(
+        "/account/credentials",
+        data={
+            "current_password": "Admin",
+            "new_user_id": "VipulAdmin",
+            "new_password": "NewStrongPass99",
+            "confirm_password": "DifferentPass99",
+        },
+    )
+    assert bad_match.status_code == 200
+    assert b"do not match" in bad_match.data
+
+    # Valid credential reset persists to .env and hides default warning
+    ok = auth_client.post(
+        "/account/credentials",
+        data={
+            "current_password": "Admin",
+            "new_user_id": "VipulAdmin",
+            "new_password": "NewStrongPass99",
+            "confirm_password": "NewStrongPass99",
+        },
+        follow_redirects=True,
+    )
+    assert ok.status_code == 200
+    assert b"Administrator User ID and Password updated successfully" in ok.data
+    assert b"Default <code>Admin</code> / <code>Admin</code> credentials are active" not in ok.data
+
+    env_text = app.config["ENV_FILE_PATH"].read_text(encoding="utf-8")
+    assert "ADMIN_USER_ID=VipulAdmin" in env_text
+    assert "ADMIN_PASSWORD=NewStrongPass99" in env_text
+
+    # Sign out, verify old credentials fail and new credentials succeed
+    auth_client.post("/logout", follow_redirects=True)
+    old_login = auth_client.post("/login", data={"user_id": "Admin", "password": "Admin"})
+    assert b"Invalid User ID or Password" in old_login.data
+
+    new_login = auth_client.post(
+        "/login",
+        data={"user_id": "VipulAdmin", "password": "NewStrongPass99"},
+        follow_redirects=True,
+    )
+    assert new_login.status_code == 200
+    assert b"Financial Overview" in new_login.data
 
 
 def test_zero_javascript_in_templates_and_static():

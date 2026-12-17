@@ -20,6 +20,11 @@ class Category(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", onupdate="CASCADE", ondelete="CASCADE"),
+        nullable=False,
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     category_type: Mapped[str] = mapped_column(Text, nullable=False)
     parent_id: Mapped[int | None] = mapped_column(
@@ -32,6 +37,7 @@ class Category(Base):
         Text, nullable=False, server_default=func.current_timestamp()
     )
 
+    user = relationship("User", back_populates="categories")
     parent = relationship("Category", remote_side=[id], back_populates="children")
     children = relationship("Category", back_populates="parent")
     transactions = relationship("Transaction", back_populates="category")

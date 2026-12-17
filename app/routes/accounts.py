@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import date
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from sqlalchemy import select
 
 from app.extensions import db_session, transaction_scope
 from app.models import ACCOUNT_TYPE_LABELS, ACCOUNT_TYPES, Account
-from app.services.auth import login_required
+from app.services.auth import get_current_user, login_required
 from app.services.balances import compute_account_balances
 from app.services.ledger import ValidationError, create_account, update_account
 from app.services.money import paise_to_rupees, rupees_to_paise
@@ -21,10 +22,13 @@ accounts_bp = Blueprint("accounts", __name__, url_prefix="/accounts")
 def list_accounts():
     """List accounts with computed balances and optional account-type filter."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     filter_type = request.args.get("account_type", "").strip()
     show_inactive = request.args.get("show_inactive", "") == "1"
 
-    all_balances = compute_account_balances(session, include_inactive=show_inactive)
+    all_balances = compute_account_balances(
+        session, include_inactive=show_inactive, user_id=uid
+    )
     if filter_type in ACCOUNT_TYPES:
         filtered = [b for b in all_balances if b.account.account_type == filter_type]
     else:
@@ -86,6 +90,7 @@ def new_account():
                     account_number_last4=form_data["account_number_last4"],
                     notes=form_data["notes"],
                     is_active=form_data["is_active"],
+                    user_id=get_current_user().id,  # type: ignore[union-attr]
                 )
             flash("Account created successfully.", "success")
             return redirect(url_for("accounts.list_accounts"))
@@ -108,7 +113,10 @@ def new_account():
 def edit_account(account_id: int):
     """Edit an existing account."""
     session = db_session()
-    account = session.get(Account, account_id)
+    uid = get_current_user().id  # type: ignore[union-attr]
+    account = session.scalar(
+        select(Account).where(Account.id == account_id, Account.user_id == uid)
+    )
     if account is None:
         abort(404)
 
@@ -154,6 +162,7 @@ def edit_account(account_id: int):
                     account_number_last4=form_data["account_number_last4"],
                     notes=form_data["notes"],
                     is_active=form_data["is_active"],
+                    user_id=uid,
                 )
             flash("Account updated successfully.", "success")
             return redirect(url_for("accounts.list_accounts"))

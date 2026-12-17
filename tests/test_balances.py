@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from app.services.balances import compute_account_balances, compute_net_worth_summary
+from app.services.balances import (
+    compute_account_balances,
+    compute_data_freshness,
+    compute_net_worth_summary,
+)
 from app.services.ledger import (
     create_account,
     create_investment_asset,
@@ -110,6 +114,14 @@ def test_account_balances_and_net_worth(session):
     assert balances["Wallet Cash"].current_balance_paise == 150000
     # Card owed: 2000 + 1000 - 1500 = 1500 -> 150000 paise
     assert balances["Credit Card"].outstanding_liability_paise == 150000
+    assert balances["HDFC Savings"].last_transaction_date == "2026-04-07"
+    assert balances["Wallet Cash"].last_transaction_date == "2026-04-04"
+    assert balances["Credit Card"].last_transaction_date == "2026-04-06"
+
+    freshness = compute_data_freshness(session)
+    assert freshness.latest_transaction_date == "2026-04-07"
+    assert freshness.latest_valuation_date == "2026-04-08"
+    assert freshness.transaction_count == 6
 
     nw = compute_net_worth_summary(session)
     assert nw.liquid_balance_paise == 980000 + 150000

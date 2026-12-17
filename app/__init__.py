@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import date
 
 from dotenv import load_dotenv
-from flask import Flask, render_template
+from flask import Flask, render_template, session as flask_session
 
 from app.config import Config
-from app.extensions import csrf, ensure_schema, init_db, transaction_scope
-from app.services.auth import is_default_credentials_active
+from app.extensions import csrf, db_session, ensure_schema, init_db, transaction_scope
+from app.services.auth import get_current_user, is_default_credentials_active
+from app.services.balances import compute_data_freshness, format_short_date
 from app.services.money import format_inr, paise_to_rupees
 from app.services.seed import seed_defaults
 
@@ -21,26 +22,51 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_object(config_class)
 
+    if not app.config.get("TESTING", False):
+        import os
+
+        load_dotenv(app.config["ENV_FILE_PATH"], override=True)
+        app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", app.config["SECRET_KEY"])
+        app.config["ADMIN_USER_ID"] = os.getenv("ADMIN_USER_ID", app.config["ADMIN_USER_ID"])
+        app.config["ADMIN_PASSWORD"] = os.getenv("ADMIN_PASSWORD", app.config["ADMIN_PASSWORD"])
+
     app.config["CHARTS_DIR"].mkdir(parents=True, exist_ok=True)
     app.config["INSTANCE_DIR"].mkdir(parents=True, exist_ok=True)
 
     csrf.init_app(app)
     engine = init_db(app)
-    ensure_schema(engine, app.config.get("SCHEMA_PATH"))
+    ensure_schema(
+        engine,
+        app.config.get("SCHEMA_PATH"),
+        admin_user_id=app.config["ADMIN_USER_ID"],
+        admin_password=app.config["ADMIN_PASSWORD"],
+    )
 
     with app.app_context():
         with transaction_scope() as session:
-            seed_defaults(session)
+            seed_defaults(
+                session,
+                admin_user_id=app.config["ADMIN_USER_ID"],
+                admin_password=app.config["ADMIN_PASSWORD"],
+            )
 
     # Template helpers & globals
     app.jinja_env.filters["inr"] = format_inr
     app.jinja_env.filters["rupees"] = paise_to_rupees
+    app.jinja_env.filters["short_date"] = format_short_date
 
     @app.context_processor
     def inject_globals():
+        user = get_current_user()
+        freshness = None
+        if user is not None:
+            freshness = compute_data_freshness(db_session(), user_id=user.id)
+        show_default_warning = is_default_credentials_active(app) if (user is None or user.is_admin) else False
         return {
-            "default_creds_active": is_default_credentials_active(app),
+            "current_user": user,
+            "default_creds_active": show_default_warning,
             "current_year": date.today().year,
+            "data_freshness": freshness,
         }
 
     # Register blueprints
@@ -67,6 +93,10 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     @app.errorhandler(400)
     def bad_request(error):
         return render_template("errors/error.html", code=400, title="Bad Request", message=str(error)), 400
+
+    @app.errorhandler(403)
+    def forbidden(_error):
+        return render_template("errors/error.html", code=403, title="Access Denied", message="Administrator privileges are required to access this page."), 403
 
     @app.errorhandler(404)
     def not_found(error):

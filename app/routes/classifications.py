@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.extensions import db_session, transaction_scope
 from app.models import Account
-from app.services.auth import login_required
+from app.services.auth import get_current_user, login_required
 from app.services.classifier import (
     CATEGORY_META,
     CustomRule,
@@ -31,18 +31,24 @@ def _parse_int_opt(raw: str | None) -> int | None:
 def index():
     """Render classification summary, personal accounting bridge, peer ledger, and rules."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     filters = TransactionFilter(
         start_date=request.args.get("start_date", "").strip() or None,
         end_date=request.args.get("end_date", "").strip() or None,
         account_id=_parse_int_opt(request.args.get("account_id")),
+        user_id=uid,
     )
     accounts = list(
         session.scalars(
-            select(Account).where(Account.is_active.is_(True)).order_by(Account.name)
+            select(Account)
+            .where(Account.user_id == uid, Account.is_active.is_(True))
+            .order_by(Account.name)
         ).all()
     )
-    category_rows, bridge_rows, peer_rows = compute_classification_report(session, filters)
-    custom_rules = load_custom_rules(session)
+    category_rows, bridge_rows, peer_rows = compute_classification_report(
+        session, filters, user_id=uid
+    )
+    custom_rules = load_custom_rules(session, user_id=uid)
 
     total_inflow = sum(r.inflow_paise for r in category_rows)
     total_outflow = sum(r.outflow_paise for r in category_rows)
@@ -70,11 +76,13 @@ def run_auto_classify():
     overwrite = request.form.get("overwrite") == "1"
     holder_hint = request.form.get("account_holder_hint", "").strip()
 
+    uid = get_current_user().id  # type: ignore[union-attr]
     with transaction_scope() as session:
         updated = auto_classify_transactions(
             session,
             overwrite_existing=overwrite,
             account_holder_hint=holder_hint,
+            user_id=uid,
         )
 
     flash(f"Classification updated {updated} transaction(s).", "success")
@@ -94,8 +102,9 @@ def add_rule():
         flash("Both Keyword and Category Name are required for a rule.", "danger")
         return redirect(url_for("classifications.index"))
 
+    uid = get_current_user().id  # type: ignore[union-attr]
     with transaction_scope() as session:
-        rules = load_custom_rules(session)
+        rules = load_custom_rules(session, user_id=uid)
         rules.insert(
             0,
             CustomRule(
@@ -105,7 +114,7 @@ def add_rule():
                 relationship_group=relationship_group,
             ),
         )
-        save_custom_rules(session, rules)
+        save_custom_rules(session, rules, user_id=uid)
 
     flash(f"Rule added for '{keyword}' → {category_name}. Click 'Re-classify All' to apply to existing rows.", "success")
     return redirect(url_for("classifications.index"))
@@ -118,10 +127,11 @@ def delete_rule():
     raw_idx = request.form.get("rule_index", "").strip()
     if raw_idx.isdigit():
         idx = int(raw_idx)
+        uid = get_current_user().id  # type: ignore[union-attr]
         with transaction_scope() as session:
-            rules = load_custom_rules(session)
+            rules = load_custom_rules(session, user_id=uid)
             if 0 <= idx < len(rules):
                 removed = rules.pop(idx)
-                save_custom_rules(session, rules)
+                save_custom_rules(session, rules, user_id=uid)
                 flash(f"Removed rule for '{removed.keyword}'.", "info")
     return redirect(url_for("classifications.index"))

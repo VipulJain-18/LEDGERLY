@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Investments{% endblock %}
 {% block page_title %}Investments &amp; Holdings{% endblock %}
-{% block page_subtitle %}Mutual funds, equities, fixed deposits, bonds, and gold valuations{% endblock %}
+{% block page_subtitle %}
+  Mutual funds, equities, fixed deposits, bonds, and gold valuations
+  {% if data_freshness and data_freshness.latest_valuation_date %}
+    · Valued till <strong>{{ data_freshness.latest_valuation_date | short_date }}</strong>
+  {% endif %}
+{% endblock %}
 
 {% block topbar_actions %}
   <a href="{{ url_for('investments.new_asset') }}" class="btn btn-primary">+ New Holding</a>

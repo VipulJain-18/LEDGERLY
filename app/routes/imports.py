@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from app.extensions import db_session, transaction_scope
 from app.models import Account, ImportBatch
-from app.services.auth import login_required
+from app.services.auth import get_current_user, login_required
 from app.services.imports import (
     build_import_preview,
     commit_import_preview,
@@ -36,14 +36,20 @@ def _preview_dir():
 def index():
     """Render upload form and past import batch history."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     accounts = list(
         session.scalars(
-            select(Account).where(Account.is_active.is_(True)).order_by(Account.name)
+            select(Account)
+            .where(Account.user_id == uid, Account.is_active.is_(True))
+            .order_by(Account.name)
         ).all()
     )
     batches = list(
         session.scalars(
-            select(ImportBatch).order_by(ImportBatch.id.desc()).limit(25)
+            select(ImportBatch)
+            .where(ImportBatch.user_id == uid)
+            .order_by(ImportBatch.id.desc())
+            .limit(25)
         ).all()
     )
     return render_template("imports/index.html", accounts=accounts, batches=batches)
@@ -84,6 +90,7 @@ def preview_import():
 
     file_bytes = uploaded.read()
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     try:
         preview = build_import_preview(
             session,
@@ -95,6 +102,7 @@ def preview_import():
             auto_create_categories=auto_create_categories,
             auto_classify=auto_classify,
             account_holder_hint=account_holder_hint,
+            user_id=uid,
         )
     except ValueError as exc:
         flash(str(exc), "danger")
@@ -108,10 +116,11 @@ def preview_import():
 @login_required
 def commit_import():
     """Commit user-approved rows from the duplicate review screen."""
+    uid = get_current_user().id  # type: ignore[union-attr]
     token = request.form.get("preview_token", "").strip()
     preview_dir = _preview_dir()
     preview = load_preview_from_disk(token, preview_dir)
-    if preview is None:
+    if preview is None or (preview.user_id is not None and preview.user_id != uid):
         flash("Import preview session expired or was not found. Please upload again.", "danger")
         return redirect(url_for("imports.index"))
 
@@ -122,7 +131,7 @@ def commit_import():
     }
 
     with transaction_scope() as session:
-        batch = commit_import_preview(session, preview, selected_rows)
+        batch = commit_import_preview(session, preview, selected_rows, user_id=uid)
 
     preview_file = preview_dir / f"{preview.token}.json"
     if preview_file.exists():

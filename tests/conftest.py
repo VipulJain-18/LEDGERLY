@@ -20,6 +20,7 @@ def app(tmp_path):
         SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_file.as_posix()}"
         CHARTS_DIR = charts_dir
         INSTANCE_DIR = instance_dir
+        ENV_FILE_PATH = tmp_path / ".env"
 
     application = create_app(IsolatedTestConfig)
     yield application

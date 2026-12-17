@@ -28,7 +28,7 @@ from app.models import (
     InvestmentAsset,
 )
 from app.services.analytics import compute_asset_allocation
-from app.services.auth import login_required
+from app.services.auth import get_current_user, login_required
 from app.services.investment_io import (
     build_investment_import_preview,
     commit_investment_preview,
@@ -57,14 +57,16 @@ def _parse_int_opt(raw: str | None) -> int | None:
 def list_investments():
     """Render portfolio summary, asset allocation, and holdings table."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     assets = list(
         session.scalars(
             select(InvestmentAsset)
             .options(joinedload(InvestmentAsset.investment_account))
+            .where(InvestmentAsset.user_id == uid)
             .order_by(InvestmentAsset.is_active.desc(), InvestmentAsset.asset_class, InvestmentAsset.name)
         ).all()
     )
-    allocation = compute_asset_allocation(session)
+    allocation = compute_asset_allocation(session, user_id=uid)
 
     total_current_paise = sum(a.current_value_paise for a in assets if a.is_active)
     total_cost_paise = 0
@@ -98,10 +100,15 @@ def list_investments():
 def new_asset():
     """Create a new tracked investment holding."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     inv_accounts = list(
         session.scalars(
             select(Account)
-            .where(Account.account_type.in_(INVESTMENT_ACCOUNT_TYPES), Account.is_active.is_(True))
+            .where(
+                Account.user_id == uid,
+                Account.account_type.in_(INVESTMENT_ACCOUNT_TYPES),
+                Account.is_active.is_(True),
+            )
             .order_by(Account.name)
         ).all()
     )
@@ -151,6 +158,7 @@ def new_asset():
                     maturity_date=form_data["maturity_date"] or None,
                     notes=form_data["notes"],
                     is_active=form_data["is_active"],
+                    user_id=uid,
                 )
             flash("Investment asset added.", "success")
             return redirect(url_for("investments.list_investments"))
@@ -174,14 +182,22 @@ def new_asset():
 def edit_asset(asset_id: int):
     """Edit an existing investment holding."""
     session = db_session()
-    asset = session.get(InvestmentAsset, asset_id)
+    uid = get_current_user().id  # type: ignore[union-attr]
+    asset = session.scalar(
+        select(InvestmentAsset).where(
+            InvestmentAsset.id == asset_id, InvestmentAsset.user_id == uid
+        )
+    )
     if asset is None:
         abort(404)
 
     inv_accounts = list(
         session.scalars(
             select(Account)
-            .where(Account.account_type.in_(INVESTMENT_ACCOUNT_TYPES))
+            .where(
+                Account.user_id == uid,
+                Account.account_type.in_(INVESTMENT_ACCOUNT_TYPES),
+            )
             .order_by(Account.name)
         ).all()
     )
@@ -232,6 +248,7 @@ def edit_asset(asset_id: int):
                     maturity_date=form_data["maturity_date"] or None,
                     notes=form_data["notes"],
                     is_active=form_data["is_active"],
+                    user_id=uid,
                 )
             flash("Investment asset updated.", "success")
             return redirect(url_for("investments.list_investments"))
@@ -255,10 +272,11 @@ def edit_asset(asset_id: int):
 def record_valuation(asset_id: int):
     """Record a valuation snapshot and show historical snapshots for the holding."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     asset = session.scalar(
         select(InvestmentAsset)
         .options(joinedload(InvestmentAsset.valuation_snapshots))
-        .where(InvestmentAsset.id == asset_id)
+        .where(InvestmentAsset.id == asset_id, InvestmentAsset.user_id == uid)
     )
     if asset is None:
         abort(404)
@@ -291,6 +309,7 @@ def record_valuation(asset_id: int):
                     units=form_data["units"],
                     source=form_data["source"],
                     notes=form_data["notes"],
+                    user_id=uid,
                 )
             flash("Valuation snapshot recorded.", "success")
             return redirect(url_for("investments.record_valuation", asset_id=asset_id))
@@ -314,10 +333,15 @@ def _inv_preview_dir():
 def import_page():
     """Render Groww/Excel holdings import upload form."""
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     inv_accounts = list(
         session.scalars(
             select(Account)
-            .where(Account.account_type.in_(INVESTMENT_ACCOUNT_TYPES), Account.is_active.is_(True))
+            .where(
+                Account.user_id == uid,
+                Account.account_type.in_(INVESTMENT_ACCOUNT_TYPES),
+                Account.is_active.is_(True),
+            )
             .order_by(Account.name)
         ).all()
     )
@@ -347,6 +371,7 @@ def preview_import():
 
     file_bytes = uploaded.read()
     session = db_session()
+    uid = get_current_user().id  # type: ignore[union-attr]
     try:
         preview = build_investment_import_preview(
             session,
@@ -357,6 +382,7 @@ def preview_import():
             new_account_name=new_account_name,
             new_account_type=new_account_type,
             valuation_date_override=valuation_date_override,
+            user_id=uid,
         )
     except ValueError as exc:
         flash(str(exc), "danger")
@@ -374,10 +400,11 @@ def preview_import():
 @login_required
 def commit_import():
     """Commit approved holdings from the Groww/Excel import review screen."""
+    uid = get_current_user().id  # type: ignore[union-attr]
     token = request.form.get("preview_token", "").strip()
     preview_dir = _inv_preview_dir()
     preview = load_investment_preview(token, preview_dir)
-    if preview is None:
+    if preview is None or (preview.user_id is not None and preview.user_id != uid):
         flash("Investment import preview expired or was not found. Please upload again.", "danger")
         return redirect(url_for("investments.import_page"))
 
@@ -386,7 +413,9 @@ def commit_import():
     }
 
     with transaction_scope() as session:
-        created_cnt, updated_cnt = commit_investment_preview(session, preview, selected_rows)
+        created_cnt, updated_cnt = commit_investment_preview(
+            session, preview, selected_rows, user_id=uid
+        )
 
     preview_file = preview_dir / f"inv_{preview.token}.json"
     if preview_file.exists():
@@ -404,7 +433,8 @@ def commit_import():
 def export_excel():
     """Download Groww-compatible Holdings Statement + Asset Allocation Excel workbook."""
     session = db_session()
-    xlsx_bytes = export_investments_workbook_bytes(session)
+    uid = get_current_user().id  # type: ignore[union-attr]
+    xlsx_bytes = export_investments_workbook_bytes(session, user_id=uid)
     filename = f"ledgerly-investments-{date.today().isoformat()}.xlsx"
     response = make_response(xlsx_bytes)
     response.headers["Content-Type"] = (

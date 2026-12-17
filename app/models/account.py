@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, CheckConstraint, Integer, Text, func
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import Base
@@ -43,6 +43,11 @@ class Account(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", onupdate="CASCADE", ondelete="CASCADE"),
+        nullable=False,
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     account_type: Mapped[str] = mapped_column(Text, nullable=False)
     institution: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -59,6 +64,7 @@ class Account(Base):
         Text, nullable=False, server_default=func.current_timestamp()
     )
 
+    user = relationship("User", back_populates="accounts")
     transactions = relationship(
         "Transaction",
         foreign_keys="Transaction.account_id",

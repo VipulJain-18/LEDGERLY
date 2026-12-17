@@ -10,6 +10,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.models import ASSET_CLASS_LABELS, Category, InvestmentAsset, Transaction
+from app.services.ledger import resolve_user_id
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,19 @@ class AssetAllocationItem:
     share_percent: Decimal
 
 
+@dataclass(frozen=True)
+class HoldingAllocationItem:
+    """Individual active investment holding share/scheme breakdown."""
+
+    asset_id: int
+    name: str
+    symbol: str
+    asset_class: str
+    asset_class_label: str
+    total_paise: int
+    share_percent: Decimal
+
+
 def compute_savings_rate(income_paise: int, expense_paise: int) -> Decimal | None:
     """Calculate Savings Rate (%) = (Income - Expenses) / Income * 100, or None if income == 0."""
     if income_paise <= 0:
@@ -67,12 +81,17 @@ def compute_period_summary(
     *,
     start_date: str | None = None,
     end_date: str | None = None,
+    user_id: int | None = None,
 ) -> PeriodSummary:
     """Compute consolidated income, expenses, surplus, and savings rate.
 
     Transfers and investment purchases are strictly excluded from income/expense totals.
     """
-    conditions = [Transaction.transaction_type.in_(("INCOME", "EXPENSE"))]
+    owner_id = resolve_user_id(session, user_id)
+    conditions = [
+        Transaction.user_id == owner_id,
+        Transaction.transaction_type.in_(("INCOME", "EXPENSE")),
+    ]
     if start_date:
         conditions.append(Transaction.transaction_date >= start_date)
     if end_date:
@@ -116,8 +135,10 @@ def compute_monthly_cashflow(
     *,
     months: int = 12,
     end_date: date | None = None,
+    user_id: int | None = None,
 ) -> list[MonthlyCashflowPoint]:
     """Return chronological monthly income, expense, surplus, and savings rate series."""
+    owner_id = resolve_user_id(session, user_id)
     ref_date = end_date or date.today()
     safe_months = max(1, min(months, 36))
 
@@ -147,6 +168,7 @@ def compute_monthly_cashflow(
             ).label("expense"),
         )
         .where(
+            Transaction.user_id == owner_id,
             Transaction.transaction_type.in_(("INCOME", "EXPENSE")),
             Transaction.transaction_date >= start_bound,
             Transaction.transaction_date <= end_bound,
@@ -182,9 +204,14 @@ def compute_expense_by_category(
     *,
     start_date: str | None = None,
     end_date: str | None = None,
+    user_id: int | None = None,
 ) -> list[CategoryBreakdownItem]:
     """Aggregate EXPENSE transactions by category for the given period."""
-    conditions = [Transaction.transaction_type == "EXPENSE"]
+    owner_id = resolve_user_id(session, user_id)
+    conditions = [
+        Transaction.user_id == owner_id,
+        Transaction.transaction_type == "EXPENSE",
+    ]
     if start_date:
         conditions.append(Transaction.transaction_date >= start_date)
     if end_date:
@@ -225,14 +252,20 @@ def compute_expense_by_category(
     return items
 
 
-def compute_asset_allocation(session: Session) -> list[AssetAllocationItem]:
+def compute_asset_allocation(
+    session: Session, *, user_id: int | None = None
+) -> list[AssetAllocationItem]:
     """Group active investment holdings by asset class."""
+    owner_id = resolve_user_id(session, user_id)
     rows = session.execute(
         select(
             InvestmentAsset.asset_class,
             func.coalesce(func.sum(InvestmentAsset.current_value_paise), 0).label("total"),
         )
-        .where(InvestmentAsset.is_active.is_(True))
+        .where(
+            InvestmentAsset.user_id == owner_id,
+            InvestmentAsset.is_active.is_(True),
+        )
         .group_by(InvestmentAsset.asset_class)
         .order_by(func.sum(InvestmentAsset.current_value_paise).desc())
     ).all()
@@ -253,6 +286,46 @@ def compute_asset_allocation(session: Session) -> list[AssetAllocationItem]:
             AssetAllocationItem(
                 asset_class=r.asset_class,
                 label=ASSET_CLASS_LABELS.get(r.asset_class, r.asset_class),
+                total_paise=total,
+                share_percent=share,
+            )
+        )
+    return items
+
+
+def compute_holding_allocation(
+    session: Session, *, user_id: int | None = None
+) -> list[HoldingAllocationItem]:
+    """Return active investment holdings individually by share/scheme name and portfolio %."""
+    owner_id = resolve_user_id(session, user_id)
+    assets = list(
+        session.scalars(
+            select(InvestmentAsset)
+            .where(
+                InvestmentAsset.user_id == owner_id,
+                InvestmentAsset.is_active.is_(True),
+                InvestmentAsset.current_value_paise > 0,
+            )
+            .order_by(InvestmentAsset.current_value_paise.desc(), InvestmentAsset.name)
+        ).all()
+    )
+    grand_total = sum(int(a.current_value_paise or 0) for a in assets)
+    if grand_total <= 0:
+        return []
+
+    items: list[HoldingAllocationItem] = []
+    for asset in assets:
+        total = int(asset.current_value_paise)
+        share = ((Decimal(total) / Decimal(grand_total)) * Decimal("100")).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
+        items.append(
+            HoldingAllocationItem(
+                asset_id=asset.id,
+                name=asset.name,
+                symbol=asset.symbol_or_identifier or "",
+                asset_class=asset.asset_class,
+                asset_class_label=ASSET_CLASS_LABELS.get(asset.asset_class, asset.asset_class),
                 total_paise=total,
                 share_percent=share,
             )

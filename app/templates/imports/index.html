@@ -10,6 +10,20 @@
 {% endblock %}
 
 {% block content %}
+  {% if data_freshness %}
+    <div class="alert alert-info">
+      <strong>Data Status:</strong>
+      {% if data_freshness.latest_transaction_date %}
+        Bank ledger updated till <strong>{{ data_freshness.latest_transaction_date | short_date }}</strong> ({{ data_freshness.transaction_count }} transactions).
+      {% else %}
+        No ledger transactions uploaded yet.
+      {% endif %}
+      {% if data_freshness.last_import_filename %}
+        Last upload: <code>{{ data_freshness.last_import_filename }}</code> ({{ data_freshness.last_import_rows }} rows on {{ data_freshness.last_import_at }}).
+      {% endif %}
+    </div>
+  {% endif %}
+
   <div class="card">
     <div class="card-header">
       <h2 class="card-title">Step 1: Upload CSV or Excel File</h2>

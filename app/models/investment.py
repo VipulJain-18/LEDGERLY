@@ -52,6 +52,11 @@ class InvestmentAsset(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", onupdate="CASCADE", ondelete="CASCADE"),
+        nullable=False,
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     asset_class: Mapped[str] = mapped_column(Text, nullable=False)
     symbol_or_identifier: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -74,6 +79,7 @@ class InvestmentAsset(Base):
         Text, nullable=False, server_default=func.current_timestamp()
     )
 
+    user = relationship("User", back_populates="investment_assets")
     investment_account = relationship("Account", back_populates="investment_assets")
     investment_transactions = relationship(
         "InvestmentTransaction",

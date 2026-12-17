@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Manage Users{% endblock %}
+{% block page_title %}Manage Users{% endblock %}
+{% block page_subtitle %}Create and manage isolated user accounts — each User ID has its own ledger, accounts, categories, and investments{% endblock %}
+
+{% block topbar_actions %}
+  <a href="{{ url_for('dashboard.index') }}" class="btn btn-secondary">Back to Dashboard</a>
+{% endblock %}
+
+{% block content %}
+  {% if error %}
+    <div class="alert alert-danger">{{ error }}</div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Create New User</h2>
+    </div>
+    <form method="post" action="{{ url_for('login.manage_users') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="create">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="user_id">User ID *</label>
+          <input type="text" id="user_id" name="user_id" value="{{ form_data.user_id }}" required minlength="3" maxlength="64" placeholder="e.g., spouse_user or business">
+          <div class="form-hint">3 to 64 characters. Unique login identifier.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="display_name">Display Name</label>
+          <input type="text" id="display_name" name="display_name" value="{{ form_data.display_name }}" maxlength="64" placeholder="Optional display name">
+        </div>
+
+        <div class="form-group">
+          <label for="password">Password *</label>
+          <input type="password" id="password" name="password" required minlength="4" maxlength="128" autocomplete="new-password">
+        </div>
+
+        <div class="form-group">
+          <label for="confirm_password">Confirm Password *</label>
+          <input type="password" id="confirm_password" name="confirm_password" required minlength="4" maxlength="128" autocomplete="new-password">
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-top: 0.9rem; margin-bottom: 1rem;">
+        <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 500;">
+          <input type="checkbox" name="is_admin" value="1" {% if form_data.is_admin %}checked{% endif %} style="width: auto;">
+          Grant administrator privileges (can manage other users)
+        </label>
+      </div>
+
+      <button type="submit" class="btn btn-primary">Create User</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Registered Users ({{ user_rows | length }})</h2>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>User ID</th>
+            <th>Display Name</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th class="text-right">Accounts</th>
+            <th class="text-right">Transactions</th>
+            <th class="text-right">Assets</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in user_rows %}
+            {% set u = row.user %}
+            <tr>
+              <td>
+                <strong>{{ u.user_id }}</strong>
+                {% if current_user and u.id == current_user.id %}
+                  <span class="badge badge-info" style="margin-left: 0.3rem;">You</span>
+                {% endif %}
+              </td>
+              <td>{{ u.display_name }}</td>
+              <td>
+                {% if u.is_admin %}
+                  <span class="badge badge-info">Admin</span>
+                {% else %}
+                  <span class="badge badge-neutral">User</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if u.is_active %}
+                  <span class="badge badge-success">Active</span>
+                {% else %}
+                  <span class="badge badge-danger">Inactive</span>
+                {% endif %}
+              </td>
+              <td class="text-right tabular-nums">{{ row.accounts }}</td>
+              <td class="text-right tabular-nums">{{ row.transactions }}</td>
+              <td class="text-right tabular-nums">{{ row.assets }}</td>
+              <td>
+                <div class="btn-group">
+                  {% if current_user and u.id != current_user.id %}
+                    <form method="post" action="{{ url_for('login.manage_users') }}" style="display: inline;">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="hidden" name="action" value="toggle_active">
+                      <input type="hidden" name="target_user_pk" value="{{ u.id }}">
+                      <button type="submit" class="btn btn-secondary btn-sm">
+                        {% if u.is_active %}Deactivate{% else %}Activate{% endif %}
+                      </button>
+                    </form>
+                  {% endif %}
+                  <details style="display: inline-block;">
+                    <summary class="btn btn-secondary btn-sm" style="cursor: pointer;">Reset Password</summary>
+                    <form method="post" action="{{ url_for('login.manage_users') }}" style="margin-top: 0.5rem; padding: 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); min-width: 220px;">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="hidden" name="action" value="reset_password">
+                      <input type="hidden" name="target_user_pk" value="{{ u.id }}">
+                      <div class="form-group" style="margin-bottom: 0.45rem;">
+                        <input type="password" name="new_password" required minlength="4" maxlength="128" placeholder="New password">
+                      </div>
+                      <div class="form-group" style="margin-bottom: 0.5rem;">
+                        <input type="password" name="confirm_password" required minlength="4" maxlength="128" placeholder="Confirm password">
+                      </div>
+                      <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+                    </form>
+                  </details>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

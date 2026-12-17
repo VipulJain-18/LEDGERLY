@@ -25,8 +25,10 @@ from app.models.transaction import (
     TRANSACTION_TYPES,
     Transaction,
 )
+from app.models.user import User
 
 __all__ = [
+    "User",
     "Account",
     "ACCOUNT_TYPES",
     "ACCOUNT_TYPE_LABELS",

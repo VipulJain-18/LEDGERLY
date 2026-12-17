@@ -1,4 +1,4 @@
--- Ledgerly Phase 1 SQLite schema
+-- Ledgerly Multi-User SQLite schema
 -- Compatible with SQLite 3.35+.
 -- All monetary values are stored as integer paise.
 -- Database file example: instance/ledgerly.db
@@ -7,8 +7,23 @@ PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL UNIQUE CHECK (length(trim(user_id)) >= 3),
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_user_id_lower
+ON users(lower(user_id));
+
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     account_type TEXT NOT NULL CHECK (account_type IN (
         'SAVINGS', 'CURRENT', 'WALLET', 'CASH',
@@ -25,28 +40,37 @@ CREATE TABLE IF NOT EXISTS accounts (
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+        ON UPDATE CASCADE ON DELETE CASCADE
 );
+
+CREATE INDEX IF NOT EXISTS idx_accounts_user
+ON accounts(user_id, is_active);
 
 CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     category_type TEXT NOT NULL CHECK (category_type IN ('INCOME', 'EXPENSE')),
     parent_id INTEGER,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
     FOREIGN KEY (parent_id) REFERENCES categories(id)
         ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_category_sibling
-ON categories(name, category_type, ifnull(parent_id, 0));
+ON categories(user_id, name, category_type, ifnull(parent_id, 0));
 
 CREATE INDEX IF NOT EXISTS idx_categories_type_active
-ON categories(category_type, is_active);
+ON categories(user_id, category_type, is_active);
 
 CREATE TABLE IF NOT EXISTS investment_assets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     asset_class TEXT NOT NULL CHECK (asset_class IN (
         'MUTUAL_FUND', 'EQUITY', 'FIXED_DEPOSIT',
@@ -63,18 +87,21 @@ CREATE TABLE IF NOT EXISTS investment_assets (
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
     FOREIGN KEY (investment_account_id) REFERENCES accounts(id)
         ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_assets_class_active
-ON investment_assets(asset_class, is_active);
+ON investment_assets(user_id, asset_class, is_active);
 
 CREATE INDEX IF NOT EXISTS idx_assets_valuation_date
-ON investment_assets(valuation_date);
+ON investment_assets(user_id, valuation_date);
 
 CREATE TABLE IF NOT EXISTS import_batches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
     source_filename TEXT NOT NULL,
     source_format TEXT NOT NULL CHECK (source_format IN ('CSV', 'XLSX')),
     rows_seen INTEGER NOT NULL DEFAULT 0 CHECK (rows_seen >= 0),
@@ -85,14 +112,17 @@ CREATE TABLE IF NOT EXISTS import_batches (
         CHECK (status IN ('STARTED', 'COMPLETED', 'FAILED')),
     error_summary TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    completed_at TEXT
+    completed_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+        ON UPDATE CASCADE ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_import_batches_created
-ON import_batches(created_at);
+ON import_batches(user_id, created_at);
 
 CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
     transaction_date TEXT NOT NULL, -- ISO date: YYYY-MM-DD
     transaction_type TEXT NOT NULL CHECK (
         transaction_type IN ('INCOME', 'EXPENSE', 'TRANSFER', 'INVESTMENT')
@@ -110,7 +140,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     is_recurring INTEGER NOT NULL DEFAULT 0 CHECK (is_recurring IN (0, 1)),
     notes TEXT,
     import_batch_id INTEGER,
-    import_fingerprint TEXT UNIQUE,
+    import_fingerprint TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (
@@ -121,6 +151,8 @@ CREATE TABLE IF NOT EXISTS transactions (
         (transaction_type <> 'TRANSFER'
             AND destination_account_id IS NULL)
     ),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
     FOREIGN KEY (category_id) REFERENCES categories(id)
         ON UPDATE CASCADE ON DELETE RESTRICT,
     FOREIGN KEY (account_id) REFERENCES accounts(id)
@@ -131,17 +163,21 @@ CREATE TABLE IF NOT EXISTS transactions (
         ON UPDATE CASCADE ON DELETE SET NULL
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_user_fingerprint
+ON transactions(user_id, import_fingerprint)
+WHERE import_fingerprint IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_transactions_date
-ON transactions(transaction_date);
+ON transactions(user_id, transaction_date);
 
 CREATE INDEX IF NOT EXISTS idx_transactions_type_date
-ON transactions(transaction_type, transaction_date);
+ON transactions(user_id, transaction_type, transaction_date);
 
 CREATE INDEX IF NOT EXISTS idx_transactions_account_date
-ON transactions(account_id, transaction_date);
+ON transactions(user_id, account_id, transaction_date);
 
 CREATE INDEX IF NOT EXISTS idx_transactions_category_date
-ON transactions(category_id, transaction_date);
+ON transactions(user_id, category_id, transaction_date);
 
 CREATE INDEX IF NOT EXISTS idx_transactions_description
 ON transactions(description);
@@ -185,14 +221,11 @@ CREATE INDEX IF NOT EXISTS idx_valuation_date
 ON valuation_snapshots(valuation_date);
 
 CREATE TABLE IF NOT EXISTS app_settings (
-    setting_key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    setting_key TEXT NOT NULL,
     setting_value TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, setting_key),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+        ON UPDATE CASCADE ON DELETE CASCADE
 );
-
-INSERT INTO app_settings (setting_key, setting_value) VALUES
-    ('currency', 'INR'),
-    ('projection_annual_return_percent', '0'),
-    ('projection_months', '60'),
-    ('dashboard_default_period', '12 months')
-ON CONFLICT(setting_key) DO NOTHING;

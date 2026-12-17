@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, Text, func
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import Base
@@ -51,9 +51,21 @@ class Transaction(Base):
             "OR (transaction_type <> 'TRANSFER' AND destination_account_id IS NULL)",
             name="chk_transactions_transfer_accounts",
         ),
+        Index(
+            "uq_transactions_user_fingerprint",
+            "user_id",
+            "import_fingerprint",
+            unique=True,
+            sqlite_where=text("import_fingerprint IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", onupdate="CASCADE", ondelete="CASCADE"),
+        nullable=False,
+    )
     transaction_date: Mapped[str] = mapped_column(Text, nullable=False)
     transaction_type: Mapped[str] = mapped_column(Text, nullable=False)
     amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -82,7 +94,7 @@ class Transaction(Base):
         ForeignKey("import_batches.id", onupdate="CASCADE", ondelete="SET NULL"),
         nullable=True,
     )
-    import_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
+    import_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=func.current_timestamp()
     )
@@ -90,6 +102,7 @@ class Transaction(Base):
         Text, nullable=False, server_default=func.current_timestamp()
     )
 
+    user = relationship("User", back_populates="transactions")
     account = relationship(
         "Account",
         foreign_keys=[account_id],

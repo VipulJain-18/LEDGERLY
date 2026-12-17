@@ -27,9 +27,11 @@ from app.models import (
     InvestmentAsset,
 )
 from app.services.ledger import (
+    ValidationError,
     create_account,
     create_investment_asset,
     record_valuation_snapshot,
+    resolve_user_id,
     update_investment_asset,
     validate_iso_date,
 )
@@ -145,6 +147,7 @@ class InvestmentImportPreview:
     new_count: int
     update_count: int
     error_count: int
+    user_id: int | None = None
 
 
 def _norm_inv_header(raw: object) -> str:
@@ -234,8 +237,10 @@ def build_investment_import_preview(
     new_account_name: str | None = None,
     new_account_type: str = "EQUITY",
     valuation_date_override: str | None = None,
+    user_id: int | None = None,
 ) -> InvestmentImportPreview:
     """Parse Groww or generic holdings Excel/CSV into an import review preview."""
+    owner_id = resolve_user_id(session, user_id)
     lower = (filename or "").lower()
     if lower.endswith(".xlsx"):
         file_format = "XLSX"
@@ -274,7 +279,11 @@ def build_investment_import_preview(
         if default_asset_class == "EQUITY":
             default_asset_class = "MUTUAL_FUND"
 
-    existing_assets = list(session.scalars(select(InvestmentAsset)).all())
+    existing_assets = list(
+        session.scalars(
+            select(InvestmentAsset).where(InvestmentAsset.user_id == owner_id)
+        ).all()
+    )
     by_symbol = {
         a.symbol_or_identifier.strip().upper(): a
         for a in existing_assets
@@ -282,11 +291,21 @@ def build_investment_import_preview(
     }
     by_name = {a.name.strip().lower(): a for a in existing_assets}
 
+    if default_account_id is not None:
+        owned_acct = session.scalar(
+            select(Account).where(Account.id == default_account_id, Account.user_id == owner_id)
+        )
+        if owned_acct is None:
+            default_account_id = None
+
     pending_account_name = ""
     if default_account_id is None and (new_account_name or "").strip():
         clean_acct = new_account_name.strip()  # type: ignore[union-attr]
         existing_acct = session.scalar(
-            select(Account).where(Account.name.ilike(clean_acct))
+            select(Account).where(
+                Account.user_id == owner_id,
+                Account.name.ilike(clean_acct),
+            )
         )
         if existing_acct is not None:
             default_account_id = existing_acct.id
@@ -411,6 +430,7 @@ def build_investment_import_preview(
         new_count=sum(1 for r in preview_rows if r.status == "NEW"),
         update_count=sum(1 for r in preview_rows if r.status == "UPDATE"),
         error_count=sum(1 for r in preview_rows if r.status == "ERROR"),
+        user_id=owner_id,
     )
 
 
@@ -438,12 +458,21 @@ def commit_investment_preview(
     session: Session,
     preview: InvestmentImportPreview,
     selected_row_numbers: set[int],
+    *,
+    user_id: int | None = None,
 ) -> tuple[int, int]:
     """Create/update investment holdings and valuation snapshots atomically."""
+    owner_id = resolve_user_id(session, user_id if user_id is not None else preview.user_id)
+    if preview.user_id is not None and preview.user_id != owner_id:
+        raise ValidationError("Investment import preview does not belong to the active user.")
+
     account_id = preview.default_account_id
     if account_id is None and preview.pending_account_name:
         existing_acct = session.scalar(
-            select(Account).where(Account.name.ilike(preview.pending_account_name))
+            select(Account).where(
+                Account.user_id == owner_id,
+                Account.name.ilike(preview.pending_account_name),
+            )
         )
         if existing_acct is not None:
             account_id = existing_acct.id
@@ -455,6 +484,7 @@ def commit_investment_preview(
                 opening_balance_paise=0,
                 opening_balance_date=preview.statement_date,
                 institution="Groww" if "groww" in preview.pending_account_name.lower() else None,
+                user_id=owner_id,
             )
             account_id = created_acct.id
 
@@ -469,7 +499,12 @@ def commit_investment_preview(
             continue
 
         if row.existing_asset_id is not None:
-            asset = session.get(InvestmentAsset, row.existing_asset_id)
+            asset = session.scalar(
+                select(InvestmentAsset).where(
+                    InvestmentAsset.id == row.existing_asset_id,
+                    InvestmentAsset.user_id == owner_id,
+                )
+            )
             if asset is not None:
                 update_investment_asset(
                     session,
@@ -484,6 +519,7 @@ def commit_investment_preview(
                     valuation_date=row.valuation_date,
                     notes=asset.notes or note_tag,
                     is_active=True,
+                    user_id=owner_id,
                 )
                 record_valuation_snapshot(
                     session,
@@ -492,6 +528,7 @@ def commit_investment_preview(
                     value_paise=row.current_value_paise,
                     units=row.units,
                     source=f"Statement Import ({preview.filename})",
+                    user_id=owner_id,
                 )
                 updated_count += 1
                 continue
@@ -508,18 +545,22 @@ def commit_investment_preview(
             valuation_date=row.valuation_date,
             notes=note_tag,
             is_active=True,
+            user_id=owner_id,
         )
         created_count += 1
 
     return created_count, updated_count
 
 
-def export_investments_workbook_bytes(session: Session) -> bytes:
+def export_investments_workbook_bytes(
+    session: Session, *, user_id: int | None = None
+) -> bytes:
     """Export active investment holdings in Groww-compatible Holdings_Statement + Asset_Allocation Excel."""
+    owner_id = resolve_user_id(session, user_id)
     assets = list(
         session.scalars(
             select(InvestmentAsset)
-            .where(InvestmentAsset.is_active.is_(True))
+            .where(InvestmentAsset.user_id == owner_id, InvestmentAsset.is_active.is_(True))
             .order_by(InvestmentAsset.asset_class, InvestmentAsset.name)
         ).all()
     )

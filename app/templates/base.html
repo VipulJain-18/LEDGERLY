@@ -13,6 +13,14 @@
       <div class="brand">
         <div class="brand-title">Ledgerly</div>
         <div class="brand-sub">INR Personal Finance</div>
+        {% if current_user %}
+          <div style="margin-top: 0.5rem; font-size: 0.78rem; color: #DCE3F0;">
+            User: <strong style="color: #FFFFFF;">{{ current_user.display_name }}</strong>
+            {% if current_user.display_name != current_user.user_id %}
+              <span style="color: #B6C2D9;">({{ current_user.user_id }})</span>
+            {% endif %}
+          </div>
+        {% endif %}
       </div>
 
       <nav class="nav-links" aria-label="Primary Navigation">
@@ -23,9 +31,19 @@
         <a href="{{ url_for('categories.list_categories') }}" class="nav-link {% if request.blueprint == 'categories' %}active{% endif %}">Categories</a>
         <a href="{{ url_for('investments.list_investments') }}" class="nav-link {% if request.blueprint == 'investments' %}active{% endif %}">Investments</a>
         <a href="{{ url_for('imports.index') }}" class="nav-link {% if request.blueprint == 'imports' %}active{% endif %}">Import / Export</a>
+        {% if current_user and current_user.is_admin %}
+          <a href="{{ url_for('login.manage_users') }}" class="nav-link {% if request.endpoint == 'login.manage_users' %}active{% endif %}">Manage Users</a>
+        {% endif %}
       </nav>
 
       <div class="sidebar-footer">
+        {% if data_freshness %}
+          <div style="font-size: 0.78rem; color: #B6C2D9; padding: 0 0.4rem 0.75rem 0.4rem; line-height: 1.45;">
+            <div>Ledger till: <strong style="color: #FFFFFF;">{{ data_freshness.latest_transaction_date | short_date }}</strong></div>
+            <div>Holdings till: <strong style="color: #FFFFFF;">{{ data_freshness.latest_valuation_date | short_date }}</strong></div>
+          </div>
+        {% endif %}
+        <a href="{{ url_for('login.reset_credentials') }}" class="nav-link {% if request.endpoint == 'login.reset_credentials' %}active{% endif %}" style="margin-bottom: 0.5rem;">Reset User ID / Password</a>
         <form method="post" action="{{ url_for('login.logout_view') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-sidebar-logout">Sign Out ({{ session.get('user_id', 'Admin') }})</button>
@@ -47,7 +65,7 @@
       <main class="page-content">
         {% if default_creds_active %}
           <div class="alert alert-warning">
-            <strong>Security notice:</strong> Default <code>Admin</code> / <code>Admin</code> credentials are active. Update <code>ADMIN_USER_ID</code> and <code>ADMIN_PASSWORD</code> in your environment before any public exposure.
+            <strong>Security notice:</strong> Default <code>Admin</code> / <code>Admin</code> credentials are active. <a href="{{ url_for('login.reset_credentials') }}"><strong>Reset User ID &amp; Password now</strong></a> or update <code>ADMIN_USER_ID</code> and <code>ADMIN_PASSWORD</code> in <code>.env</code> before any public exposure.
           </div>
         {% endif %}
 

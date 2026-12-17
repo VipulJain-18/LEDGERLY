@@ -1,7 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
 {% block page_title %}Financial Overview{% endblock %}
-{% block page_subtitle %}Showing metrics for: <strong>{{ period_label }}</strong>{% endblock %}
+{% block page_subtitle %}
+  Showing metrics for: <strong>{{ period_label }}</strong>
+  {% if data_freshness and data_freshness.latest_transaction_date %}
+    · Ledger data updated till <strong>{{ data_freshness.latest_transaction_date | short_date }}</strong>
+  {% endif %}
+  {% if data_freshness and data_freshness.latest_valuation_date %}
+    · Holdings valued till <strong>{{ data_freshness.latest_valuation_date | short_date }}</strong>
+  {% endif %}
+{% endblock %}
 
 {% block topbar_actions %}
   <a href="{{ url_for('transactions.new_transaction') }}" class="btn btn-primary">+ Record Transaction</a>
@@ -97,7 +105,7 @@
     </div>
 
     <div class="kpi-card kpi-amber">
-      <div class="kpi-label">Savings Rate &amp; Runway</div>
+      <div class="kpi-label">Savings Rate</div>
       <div class="kpi-value">
         {% if period_summary.savings_rate_percent is not none %}
           {{ period_summary.savings_rate_percent }}%
@@ -105,14 +113,7 @@
           —
         {% endif %}
       </div>
-      <div class="kpi-meta">
-        Emergency runway:
-        {% if projection.runway_months is not none %}
-          <strong>{{ projection.runway_months }} months</strong>
-        {% else %}
-          —
-        {% endif %}
-      </div>
+      <div class="kpi-meta">(Income − Expenses) / Income</div>
     </div>
   </section>
 
@@ -159,9 +160,14 @@
                     <a href="{{ url_for('transactions.list_view', account_id=row.account.id) }}">
                       <strong>{{ row.account.name }}</strong>
                     </a>
-                    {% if row.account.institution %}
-                      <div class="small text-muted">{{ row.account.institution }}</div>
-                    {% endif %}
+                    <div class="small text-muted">
+                      {% if row.account.institution %}{{ row.account.institution }} · {% endif %}
+                      {% if row.last_transaction_date %}
+                        Data till {{ row.last_transaction_date | short_date }}
+                      {% else %}
+                        Opening {{ row.account.opening_balance_date | short_date }}
+                      {% endif %}
+                    </div>
                   </td>
                   <td><span class="badge badge-muted">{{ row.account.type_label }}</span></td>
                   <td class="text-right tabular-nums">
@@ -230,22 +236,31 @@
 
     <div class="card">
       <div class="card-header">
-        <h2 class="card-title">Allocation Breakdown</h2>
+        <h2 class="card-title">Allocation Breakdown (Share / Holding Name)</h2>
       </div>
-      {% if asset_allocation %}
+      {% if holding_allocation %}
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Asset Class</th>
+                <th>Share / Holding Name</th>
+                <th>Class</th>
                 <th class="text-right">Current Value</th>
                 <th class="text-right">Allocation</th>
               </tr>
             </thead>
             <tbody>
-              {% for item in asset_allocation %}
+              {% for item in holding_allocation %}
                 <tr>
-                  <td><strong>{{ item.label }}</strong></td>
+                  <td>
+                    <a href="{{ url_for('investments.record_valuation', asset_id=item.asset_id) }}">
+                      <strong>{{ item.name }}</strong>
+                    </a>
+                    {% if item.symbol %}
+                      <div class="small text-muted">{{ item.symbol }}</div>
+                    {% endif %}
+                  </td>
+                  <td><span class="badge badge-investment">{{ item.asset_class_label }}</span></td>
                   <td class="text-right tabular-nums">{{ item.total_paise | inr }}</td>
                   <td class="text-right tabular-nums">{{ item.share_percent }}%</td>
                 </tr>
@@ -261,103 +276,4 @@
       {% endif %}
     </div>
   </div>
-
-  <!-- Runway & Future Corpus Projection -->
-  <section class="card" aria-label="Future Corpus Projection">
-    <div class="card-header">
-      <div>
-        <h2 class="card-title">Runway &amp; Future Corpus Projection</h2>
-        <div class="small text-muted">
-          <strong>Estimate only — not a guaranteed return.</strong> Adjust assumptions and recalculate below.
-        </div>
-      </div>
-    </div>
-
-    {% if proj_error %}
-      <div class="alert alert-warning">{{ proj_error }}</div>
-    {% endif %}
-
-    <form method="get" action="{{ url_for('dashboard.index') }}" class="filter-bar" style="margin-bottom: 1.25rem;">
-      <input type="hidden" name="period" value="{{ period_key }}">
-      {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
-      {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
-
-      <div class="form-group">
-        <label for="proj_corpus">Starting Investable Corpus (₹)</label>
-        <input type="text" id="proj_corpus" name="proj_corpus" value="{{ proj_corpus_input }}">
-      </div>
-      <div class="form-group">
-        <label for="proj_surplus">Assumed Monthly Surplus (₹)</label>
-        <input type="text" id="proj_surplus" name="proj_surplus" value="{{ proj_surplus_input }}">
-      </div>
-      <div class="form-group">
-        <label for="proj_months">Horizon (Months)</label>
-        <input type="number" id="proj_months" name="proj_months" min="1" max="600" value="{{ projection.months }}">
-      </div>
-      <div class="form-group">
-        <label for="proj_return">Assumed Annual Return (%)</label>
-        <input type="text" id="proj_return" name="proj_return" value="{{ projection.annual_return_percent }}">
-      </div>
-      <div class="btn-group">
-        <button type="submit" class="btn btn-primary">Recalculate Estimate</button>
-      </div>
-    </form>
-
-    <div class="three-col-grid" style="margin-bottom: 1.25rem;">
-      <div class="kpi-card kpi-teal">
-        <div class="kpi-label">Projected Future Corpus</div>
-        <div class="kpi-value">{{ projection.future_corpus_paise | inr }}</div>
-        <div class="kpi-meta">After {{ projection.months }} months @ {{ projection.annual_return_percent }}% p.a.</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Total Principal + Surplus</div>
-        <div class="kpi-value">{{ projection.total_contributions_paise | inr }}</div>
-        <div class="kpi-meta">{{ projection.starting_corpus_paise | inr }} + ({{ projection.monthly_surplus_paise | inr }} × {{ projection.months }})</div>
-      </div>
-      <div class="kpi-card kpi-emerald">
-        <div class="kpi-label">Estimated Compounding Growth</div>
-        <div class="kpi-value text-positive">{{ projection.estimated_growth_paise | inr(show_plus=True) }}</div>
-        <div class="kpi-meta">
-          Runway: {% if projection.runway_months is not none %}{{ projection.runway_months }} months{% else %}—{% endif %}
-          (Avg expense: {{ projection.average_monthly_expense_paise | inr }}/mo)
-        </div>
-      </div>
-    </div>
-
-    <div class="two-col-grid" style="margin-bottom: 0;">
-      <div>
-        <img class="chart-img" src="{{ url_for('dashboard.chart_image', chart_name='projection', period=period_key, proj_months=projection.months, proj_return=projection.annual_return_percent, proj_corpus=proj_corpus_input, proj_surplus=proj_surplus_input) }}" alt="Future Corpus Projection Chart">
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Milestone</th>
-              <th class="text-right">Contributed</th>
-              <th class="text-right">Estimated Corpus</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for pt in projection.schedule %}
-              <tr>
-                <td><strong>{{ pt.label }}</strong> <span class="small text-muted">(Mo {{ pt.month }})</span></td>
-                <td class="text-right tabular-nums">{{ pt.total_contributed_paise | inr }}</td>
-                <td class="text-right tabular-nums text-positive">{{ pt.projected_corpus_paise | inr }}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <form method="post" action="{{ url_for('dashboard.save_assumptions') }}" style="margin-top: 1rem;">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="period" value="{{ period_key }}">
-      <input type="hidden" name="proj_months" value="{{ projection.months }}">
-      <input type="hidden" name="proj_return" value="{{ projection.annual_return_percent }}">
-      <input type="hidden" name="proj_corpus" value="{{ proj_corpus_input }}">
-      <input type="hidden" name="proj_surplus" value="{{ proj_surplus_input }}">
-      <button type="submit" class="btn btn-secondary btn-sm">Save Horizon &amp; Return % as Default Assumptions</button>
-    </form>
-  </section>
 {% endblock %}

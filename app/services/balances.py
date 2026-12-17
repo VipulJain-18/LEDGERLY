@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
@@ -12,10 +13,12 @@ from app.models import (
     LIABILITY_ACCOUNT_TYPES,
     LIQUID_ACCOUNT_TYPES,
     Account,
+    ImportBatch,
     InvestmentAsset,
     InvestmentTransaction,
     Transaction,
 )
+from app.services.ledger import resolve_user_id
 
 INFLOW_INVESTMENT_ACTIVITIES = ("SELL", "DIVIDEND", "INTEREST", "MATURITY")
 NON_CASH_INVESTMENT_ACTIVITIES = ("SPLIT", "BONUS")
@@ -35,6 +38,29 @@ class AccountBalanceSummary:
     investment_outflows_paise: int
     current_balance_paise: int
     outstanding_liability_paise: int
+    last_transaction_date: str | None = None
+
+
+@dataclass(frozen=True)
+class DataFreshnessSummary:
+    """Tracks the latest dates up to which ledger and investment data are updated."""
+
+    latest_transaction_date: str | None
+    transaction_count: int
+    latest_valuation_date: str | None
+    last_import_filename: str | None
+    last_import_at: str | None
+    last_import_rows: int
+
+
+def format_short_date(iso_date: str | None) -> str:
+    """Format YYYY-MM-DD as '12 Dec 2026', or '—' when empty."""
+    if not iso_date:
+        return "—"
+    try:
+        return date.fromisoformat(iso_date[:10]).strftime("%d %b %Y")
+    except ValueError:
+        return iso_date
 
 
 @dataclass(frozen=True)
@@ -54,16 +80,22 @@ def compute_account_balances(
     *,
     include_inactive: bool = False,
     as_of_date: str | None = None,
+    user_id: int | None = None,
 ) -> list[AccountBalanceSummary]:
-    """Compute exact balances for all accounts using opening balance and ledger movements."""
-    acct_stmt = select(Account).order_by(Account.is_active.desc(), Account.account_type, Account.name)
+    """Compute exact balances for a user's accounts using opening balance and ledger movements."""
+    owner_id = resolve_user_id(session, user_id)
+    acct_stmt = (
+        select(Account)
+        .where(Account.user_id == owner_id)
+        .order_by(Account.is_active.desc(), Account.account_type, Account.name)
+    )
     if not include_inactive:
         acct_stmt = acct_stmt.where(Account.is_active.is_(True))
     accounts = list(session.scalars(acct_stmt).all())
     if not accounts:
         return []
 
-    date_filter = []
+    date_filter = [Transaction.user_id == owner_id]
     if as_of_date:
         date_filter.append(Transaction.transaction_date <= as_of_date)
 
@@ -112,6 +144,7 @@ def compute_account_balances(
             ).label("transfers_out"),
             func.coalesce(func.sum(inv_inflow_expr), 0).label("inv_in"),
             func.coalesce(func.sum(inv_outflow_expr), 0).label("inv_out"),
+            func.max(Transaction.transaction_date).label("max_src_date"),
         )
         .outerjoin(
             InvestmentTransaction,
@@ -127,6 +160,7 @@ def compute_account_balances(
         select(
             Transaction.destination_account_id,
             func.coalesce(func.sum(Transaction.amount_paise), 0).label("transfers_in"),
+            func.max(Transaction.transaction_date).label("max_dst_date"),
         )
         .where(
             Transaction.transaction_type == "TRANSFER",
@@ -135,7 +169,10 @@ def compute_account_balances(
         )
         .group_by(Transaction.destination_account_id)
     )
-    dst_rows = {row.destination_account_id: int(row.transfers_in) for row in session.execute(dst_stmt)}
+    dst_rows = {
+        row.destination_account_id: (int(row.transfers_in), row.max_dst_date)
+        for row in session.execute(dst_stmt)
+    }
 
     summaries: list[AccountBalanceSummary] = []
     for account in accounts:
@@ -145,7 +182,12 @@ def compute_account_balances(
         transfers_out = int(src.transfers_out) if src else 0
         inv_in = int(src.inv_in) if src else 0
         inv_out = int(src.inv_out) if src else 0
-        transfers_in = dst_rows.get(account.id, 0)
+        max_src_date = src.max_src_date if src else None
+        transfers_in, max_dst_date = dst_rows.get(account.id, (0, None))
+        last_txn_date = max(
+            [d for d in (max_src_date, max_dst_date) if d],
+            default=None,
+        )
 
         net_delta = income - expense - transfers_out + transfers_in - inv_out + inv_in
 
@@ -170,15 +212,54 @@ def compute_account_balances(
                 investment_outflows_paise=inv_out,
                 current_balance_paise=current_balance,
                 outstanding_liability_paise=outstanding,
+                last_transaction_date=last_txn_date,
             )
         )
 
     return summaries
 
 
-def compute_net_worth_summary(session: Session) -> NetWorthSummary:
-    """Compute consolidated liquid, investment, liability, and net worth totals."""
-    account_summaries = compute_account_balances(session, include_inactive=False)
+def compute_data_freshness(
+    session: Session, *, user_id: int | None = None
+) -> DataFreshnessSummary:
+    """Return latest transaction date, investment valuation date, and last completed import for a user."""
+    owner_id = resolve_user_id(session, user_id)
+    txn_row = session.execute(
+        select(
+            func.max(Transaction.transaction_date).label("max_date"),
+            func.count(Transaction.id).label("cnt"),
+        ).where(Transaction.user_id == owner_id)
+    ).one()
+    latest_val_date = session.scalar(
+        select(func.max(InvestmentAsset.valuation_date)).where(
+            InvestmentAsset.user_id == owner_id,
+            InvestmentAsset.is_active.is_(True),
+        )
+    )
+    last_batch = session.scalar(
+        select(ImportBatch)
+        .where(ImportBatch.user_id == owner_id, ImportBatch.status == "COMPLETED")
+        .order_by(ImportBatch.id.desc())
+        .limit(1)
+    )
+    return DataFreshnessSummary(
+        latest_transaction_date=txn_row.max_date,
+        transaction_count=int(txn_row.cnt or 0),
+        latest_valuation_date=latest_val_date,
+        last_import_filename=last_batch.source_filename if last_batch else None,
+        last_import_at=(last_batch.completed_at or last_batch.created_at) if last_batch else None,
+        last_import_rows=int(last_batch.rows_imported) if last_batch else 0,
+    )
+
+
+def compute_net_worth_summary(
+    session: Session, *, user_id: int | None = None
+) -> NetWorthSummary:
+    """Compute consolidated liquid, investment, liability, and net worth totals for a user."""
+    owner_id = resolve_user_id(session, user_id)
+    account_summaries = compute_account_balances(
+        session, include_inactive=False, user_id=owner_id
+    )
 
     liquid_paise = sum(
         s.current_balance_paise
@@ -198,7 +279,8 @@ def compute_net_worth_summary(session: Session) -> NetWorthSummary:
 
     assets_value = session.scalar(
         select(func.coalesce(func.sum(InvestmentAsset.current_value_paise), 0)).where(
-            InvestmentAsset.is_active.is_(True)
+            InvestmentAsset.user_id == owner_id,
+            InvestmentAsset.is_active.is_(True),
         )
     )
     assets_paise = int(assets_value or 0)
